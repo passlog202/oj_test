@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0f22de5c-3141-439d-8505-46e261de91e0",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-judging.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-judging.html",
+  "specification": {
+    "sha256": "fa102c9d19d58acf83a8956c058b6bc3a5306b0dacc3e545f55cb9b23a418091",
+    "bytes": 4389
+  },
+  "artifact": {
+    "sha256": "dddac14315c0ba00938b249da784370572accc47ecff3670790a5625b77e032a",
+    "bytes": 942635
+  }
+}

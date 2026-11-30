@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "911be762-99d2-4257-a80a-55a7ca31a4fa",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-submission.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-submission.html",
+  "specification": {
+    "sha256": "f5dffcd54237f2f0a0673db7d01ad91e593e0fcdd766e0e4171cf08837f5bd59",
+    "bytes": 3387
+  },
+  "artifact": {
+    "sha256": "dde5a12b717933a2bc0ad90a25f456a4ff36134bbeaf59f055f67b886e8559b5",
+    "bytes": 936427
+  }
+}

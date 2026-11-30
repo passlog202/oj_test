@@ -1,0 +1,118 @@
+x-backend: &backend
+  image: oj-backend:1.9.0-local
+  build:
+    context: ..
+    dockerfile: oj-backend/Dockerfile
+    args:
+      JAVA_RUNTIME_IMAGE: ${OJ_JAVA_RUNTIME_IMAGE:?Set digest-pinned Java 21 runtime image}
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+x-base-env: &base-env
+  OJ_BIND_ADDRESS: 0.0.0.0
+  OJ_GATEWAY_TOKEN: ${OJ_GATEWAY_TOKEN:?Set gateway token}
+  OJ_DB_JDBC_PREFIX: jdbc:mysql://mysql:3306
+
+x-redis-env: &redis-env
+  SPRING_DATA_REDIS_HOST: redis
+  SPRING_DATA_REDIS_PASSWORD: ${OJ_REDIS_PASSWORD:?Set Redis password}
+  SPRING_DATA_REDIS_CONNECT_TIMEOUT: 1s
+  SPRING_DATA_REDIS_TIMEOUT: 1s
+  OJ_JWT_PUBLIC_KEY_FILE: /run/secrets/jwt-public.pem
+
+services:
+  redis:
+    image: ${OJ_REDIS_IMAGE:?Set digest-pinned Redis image}
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${OJ_REDIS_PASSWORD:?Set Redis password}
+    command: [sh, -ec, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  rabbitmq:
+    image: ${OJ_RABBITMQ_IMAGE:?Set digest-pinned RabbitMQ image}
+    hostname: oj-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: oj
+      RABBITMQ_DEFAULT_PASS: ${OJ_RABBITMQ_PASSWORD:?Set RabbitMQ password}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_running]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  user:
+    <<: *backend
+    environment:
+      <<: [*base-env, *redis-env]
+      SPRING_PROFILES_ACTIVE: distributed,user
+      OJ_USER_APP_PASSWORD: ${OJ_USER_APP_PASSWORD:?Set database user password}
+      OJ_JWT_PRIVATE_KEY_FILE: /run/secrets/jwt-private.pem
+    volumes:
+      - ./jwt-public.pem:/run/secrets/jwt-public.pem:ro
+      - ./jwt-private.pem:/run/secrets/jwt-private.pem:ro
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  question:
+    <<: *backend
+    environment:
+      <<: *base-env
+      SPRING_PROFILES_ACTIVE: distributed,question
+      OJ_QUESTION_APP_PASSWORD: ${OJ_QUESTION_APP_PASSWORD:?Set database question password}
+      OJ_INTERNAL_TOKEN: ${OJ_INTERNAL_TOKEN:?Set Judge to Question token}
+      OJ_CASES_DIRECTORY: /cases
+    volumes:
+      - question-cases:/cases
+    depends_on:
+      mysql: {condition: service_healthy}
+  judge:
+    <<: *backend
+    environment:
+      <<: *base-env
+      SPRING_PROFILES_ACTIVE: distributed,judge
+      OJ_JUDGE_APP_PASSWORD: ${OJ_JUDGE_APP_PASSWORD:?Set database judge password}
+      OJ_QUESTION_URL: http://question:8100
+      OJ_INTERNAL_TOKEN: ${OJ_INTERNAL_TOKEN:?Set Judge to Question token}
+      OJ_QUEUE_MODE: rabbit
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: oj
+      SPRING_RABBITMQ_PASSWORD: ${OJ_RABBITMQ_PASSWORD:?Set RabbitMQ password}
+      OJ_SANDBOX_FIXTURES: ${OJ_SANDBOX_FIXTURES:-false}
+      OJ_SANDBOX_URL: ${OJ_SANDBOX_URL:-}
+      OJ_SANDBOX_TOKEN: ${OJ_SANDBOX_TOKEN:-}
+    depends_on:
+      mysql: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      question: {condition: service_started}
+  gateway:
+    <<: *backend
+    environment:
+      <<: [*base-env, *redis-env]
+      SPRING_PROFILES_ACTIVE: distributed,gateway
+      OJ_USER_URL: http://user:8100
+      OJ_QUESTION_URL: http://question:8100
+      OJ_JUDGE_URL: http://judge:8100
+    volumes:
+      - ./jwt-public.pem:/run/secrets/jwt-public.pem:ro
+    ports:
+      - "127.0.0.1:${OJ_GATEWAY_PORT:-8100}:8100"
+    depends_on:
+      redis: {condition: service_healthy}
+      user: {condition: service_started}
+      question: {condition: service_started}
+      judge: {condition: service_started}
+volumes:
+  redis-data:
+  rabbitmq-data:
+  question-cases:

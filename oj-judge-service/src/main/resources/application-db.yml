@@ -1,0 +1,13 @@
+spring:
+  datasource:
+    url: ${OJ_DB_URL}
+    username: ${OJ_DB_USER:oj_judge_app}
+    password: ${OJ_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${OJ_DB_POOL_MAX:8}
+      minimum-idle: ${OJ_DB_POOL_MIN_IDLE:1}
+      connection-timeout: ${OJ_DB_POOL_WAIT_MS:1000}
+      validation-timeout: ${OJ_DB_POOL_VALIDATION_MS:500}
+      connection-init-sql: "SET SESSION time_zone = '+00:00'"
+  flyway:
+    enabled: false

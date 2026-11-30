@@ -1,0 +1,67 @@
+spring:
+  application:
+    name: oj-backend
+  autoconfigure:
+    exclude: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  task:
+    scheduling:
+      pool:
+        size: 4
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  rabbitmq:
+    connection-timeout: 1s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        concurrency: ${OJ_WORKER_CONCURRENCY:2}
+        prefetch: ${OJ_WORKER_PREFETCH:2}
+  data:
+    redis:
+      connect-timeout: 1s
+      timeout: 1s
+server:
+  address: ${OJ_BIND_ADDRESS:127.0.0.1}
+  port: ${OJ_PORT:8100}
+  error:
+    include-message: never
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+oj:
+  auth:
+    bcrypt-concurrency: ${OJ_AUTH_BCRYPT_CONCURRENCY:0}
+  worker:
+    queue-mode: ${OJ_QUEUE_MODE:database}
+    concurrency: ${OJ_WORKER_CONCURRENCY:0}
+    delay-ms: ${OJ_WORKER_DELAY_MS:50}
+  database:
+    jdbc-prefix: ${OJ_DB_JDBC_PREFIX:jdbc:mysql://127.0.0.1:${OJ_MYSQL_PORT:3306}}
+    jdbc-options: ${OJ_DB_JDBC_OPTIONS:sslMode=DISABLED&allowPublicKeyRetrieval=true}
+    pool-size: ${OJ_DB_POOL_SIZE:24}
+  cases-directory: ${OJ_CASES_DIRECTORY:./data/cases}
+  sandbox:
+    url: ${OJ_SANDBOX_URL:}
+    token: ${OJ_SANDBOX_TOKEN:}
+    fixtures: ${OJ_SANDBOX_FIXTURES:false}
+---
+spring:
+  config:
+    activate:
+      on-profile: "!distributed"
+    import: "optional:file:./deploy/.env[.properties]"
+springdoc:
+  paths-to-match: /api/**
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    version: '@swagger-ui.version@'
+    disable-swagger-default-url: true

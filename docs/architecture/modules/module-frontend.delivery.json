@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "57a1f745-99e2-4ce6-9db1-539990d81567",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-frontend.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-frontend.html",
+  "specification": {
+    "sha256": "3b25a1380c8f100f6ac93b9e99adf2b0ffabb1cffddfac8f9bacf3fd4d934132",
+    "bytes": 4075
+  },
+  "artifact": {
+    "sha256": "89b605211f2d24bda8e4a60212b33cdd7ea2b9a104ae202e4eb724ec8e6f269b",
+    "bytes": 944623
+  }
+}

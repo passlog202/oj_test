@@ -1,0 +1,5 @@
+ARG NATIVE_RUNNER_BASE
+FROM ${NATIVE_RUNNER_BASE}
+RUN command -v gcc && command -v g++ && command -v tar
+USER 65532:65532
+ENTRYPOINT ["/bin/sh"]

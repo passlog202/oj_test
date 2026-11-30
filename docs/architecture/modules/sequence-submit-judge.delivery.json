@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "02d71789-4e73-4ef5-99c9-cbf0c5c59450",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\sequence-submit-judge.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\sequence-submit-judge.html",
+  "specification": {
+    "sha256": "cf36a4767103d3ae8fa55ab241c882056cfa16fcf2d9f0873b6e691fbf62e34d",
+    "bytes": 3962
+  },
+  "artifact": {
+    "sha256": "b102248e3c5161e2e2726cd2f9819a3a13be04f0e9a568f0e85f2e32bbdd5693",
+    "bytes": 932555
+  }
+}

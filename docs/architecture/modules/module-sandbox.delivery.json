@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "eaa40986-dea1-4b70-96e6-9c73b965c55a",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-sandbox.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-sandbox.html",
+  "specification": {
+    "sha256": "67024dd5cd8120678615f1cef1b61712b22ba928d41c59c2cbb8f05ce24f5cd8",
+    "bytes": 3070
+  },
+  "artifact": {
+    "sha256": "ab3ddebffe9c81278592ba8b272998e3ea7bda9dd3943173889c72ff96c9e046",
+    "bytes": 932484
+  }
+}

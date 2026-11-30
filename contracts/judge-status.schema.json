@@ -1,0 +1,537 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OJ Judge status and terminal reason",
+  "description": "Canonical status names, MySQL numeric values and allowed reason codes. A full DTO can compose this schema with other properties.",
+  "type": "object",
+  "required": [
+    "status",
+    "judgeInfo"
+  ],
+  "oneOf": [
+    {
+      "title": "PENDING",
+      "x-db-status": 0,
+      "properties": {
+        "status": {
+          "const": "PENDING"
+        },
+        "judgeInfo": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "title": "JUDGING",
+      "x-db-status": 1,
+      "properties": {
+        "status": {
+          "const": "JUDGING"
+        },
+        "judgeInfo": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "title": "ACCEPTED",
+      "x-db-status": 2,
+      "properties": {
+        "status": {
+          "const": "ACCEPTED"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "ACCEPTED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "WRONG_ANSWER",
+      "x-db-status": 3,
+      "properties": {
+        "status": {
+          "const": "WRONG_ANSWER"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "WRONG_ANSWER"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "COMPILE_ERROR",
+      "x-db-status": 4,
+      "properties": {
+        "status": {
+          "const": "COMPILE_ERROR"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "COMPILE_ERROR"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "RUNTIME_ERROR",
+      "x-db-status": 5,
+      "properties": {
+        "status": {
+          "const": "RUNTIME_ERROR"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "RUNTIME_ERROR"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "TIME_LIMIT_EXCEEDED",
+      "x-db-status": 6,
+      "properties": {
+        "status": {
+          "const": "TIME_LIMIT_EXCEEDED"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "TIME_LIMIT_EXCEEDED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "MEMORY_LIMIT_EXCEEDED",
+      "x-db-status": 7,
+      "properties": {
+        "status": {
+          "const": "MEMORY_LIMIT_EXCEEDED"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "MEMORY_LIMIT_EXCEEDED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "SYSTEM_ERROR",
+      "x-db-status": 8,
+      "properties": {
+        "status": {
+          "const": "SYSTEM_ERROR"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "QUEUE_TIMEOUT",
+                "RETRY_EXHAUSTED",
+                "REVISION_UNAVAILABLE",
+                "EXECUTION_CONFIG_ERROR"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "null"
+            },
+            "totalCount": {
+              "type": "null"
+            },
+            "time": {
+              "type": "null"
+            },
+            "memory": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "OUTPUT_LIMIT_EXCEEDED",
+      "x-db-status": 9,
+      "properties": {
+        "status": {
+          "const": "OUTPUT_LIMIT_EXCEEDED"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "OUTPUT_LIMIT_EXCEEDED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "title": "COMPILE_LIMIT_EXCEEDED",
+      "x-db-status": 10,
+      "properties": {
+        "status": {
+          "const": "COMPILE_LIMIT_EXCEEDED"
+        },
+        "judgeInfo": {
+          "type": "object",
+          "required": [
+            "reasonCode",
+            "message",
+            "passedCount",
+            "totalCount",
+            "time",
+            "memory"
+          ],
+          "properties": {
+            "reasonCode": {
+              "enum": [
+                "COMPILE_LIMIT_EXCEEDED"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "passedCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "totalCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "memory": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$comment": "OJ architecture baseline v1.9.0.",
+  "$defs": {
+    "StatusName": {
+      "anyOf": [
+        {
+          "$ref": "#/oneOf/0/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/1/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/2/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/3/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/4/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/5/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/6/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/7/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/8/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/9/properties/status"
+        },
+        {
+          "$ref": "#/oneOf/10/properties/status"
+        }
+      ]
+    }
+  }
+}

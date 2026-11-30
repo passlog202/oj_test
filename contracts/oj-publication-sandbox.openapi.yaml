@@ -1,0 +1,1282 @@
+openapi: "3.1.1"
+info:
+  title: "OJ 题目发布与沙箱执行 API"
+  version: "1.9.0"
+  description: "对应架构设计 v1.9.0 §6.3.1、§6.5、§6.6。API ID 是十进制字符串；字节长度、数组跨项预算、状态转换和事务行为由服务端校验。"
+servers:
+  - url: "/"
+    description: "由浏览器同源访问的公开网关。"
+tags:
+  - name: "Question Admin"
+    description: "管理员草稿与发布生命周期。"
+  - name: "Sandbox Internal"
+    description: "仅内部 Judge 调用的单次沙箱执行。"
+paths:
+  /inner/question/{id}/contest-statement:
+    get:
+      operationId: getPublishedContestStatement
+      summary: 获取竞赛发布所需的已发布题面和版本
+      description: 仅供 Judge 调用。响应限于题面和执行限制。
+      security:
+        - QuestionInternalToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/BigIntId"
+      responses:
+        "200":
+          description: 当前已发布题面的不可变版本。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code: {type: integer, const: 0}
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [questionId, revisionId, title, content, timeLimitMs, memoryLimitKiB]
+                    properties:
+                      questionId:
+                        $ref: "#/components/schemas/BigIntId"
+                      revisionId:
+                        $ref: "#/components/schemas/BigIntId"
+                      title: {type: string}
+                      content: {type: string}
+                      timeLimitMs: {type: integer, minimum: 1}
+                      memoryLimitKiB: {type: integer, minimum: 65536}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /inner/question/stat-applied:
+    post:
+      operationId: applyJudgeStatistics
+      summary: Apply one terminal submission to Question statistics
+      description: Judge-only call. Repeating the same event and values returns success without incrementing counts.
+      security:
+        - QuestionInternalToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submitId, eventId, questionId, accepted]
+              additionalProperties: false
+              properties:
+                submitId:
+                  $ref: "#/components/schemas/BigIntId"
+                eventId:
+                  $ref: "#/components/schemas/BigIntId"
+                questionId:
+                  $ref: "#/components/schemas/BigIntId"
+                accepted:
+                  type: boolean
+      responses:
+        "200":
+          description: Statistics applied or already applied.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                additionalProperties: false
+                properties:
+                  code: {type: integer, const: 0}
+                  message: {type: string}
+                  data: {type: "null"}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /inner/question/stat-applied/lookup:
+    post:
+      operationId: lookupAppliedJudgeStatistics
+      summary: "批量查询题目统计已应用的提交"
+      description: "仅供 Judge 调用。成功响应返回本批请求中已应用的提交 ID。查询失败或响应不符合契约时，Judge 推迟对账。"
+      security:
+        - QuestionInternalToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submitIds]
+              additionalProperties: false
+              properties:
+                submitIds:
+                  type: array
+                  maxItems: 100
+                  items:
+                    $ref: "#/components/schemas/BigIntId"
+            example: {submitIds: ["9007199254740993", "9007199254740994"]}
+      responses:
+        "200":
+          description: "返回已应用的提交 ID 子集，顺序不限。空数组表示本批均未应用。"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code: {type: integer, const: 0}
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [appliedSubmitIds]
+                    properties:
+                      appliedSubmitIds:
+                        type: array
+                        uniqueItems: true
+                        maxItems: 100
+                        items:
+                          $ref: "#/components/schemas/BigIntId"
+              examples:
+                partiallyApplied:
+                  value: {code: 0, message: "ok", data: {appliedSubmitIds: ["9007199254740993"]}}
+                noneApplied:
+                  value: {code: 0, message: "ok", data: {appliedSubmitIds: []}}
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/admin/list":
+    get:
+      tags: ["Question Admin"]
+      operationId: "listQuestionDrafts"
+      summary: "分页读取题目草稿"
+      description: "需要管理员角色。包含草稿、已发布和已下架题目。"
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "current"
+          in: "query"
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: "pageSize"
+          in: "query"
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: "管理员题目页"
+          headers:
+            Cache-Control:
+              required: true
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestionDraftListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question":
+    post:
+      tags: ["Question Admin"]
+      operationId: "createQuestionDraft"
+      summary: "创建题面草稿"
+      description: "需要管理员角色。初始草稿版本为 1，发布版本为 0，尚无发布快照。"
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/QuestionFields"
+      responses:
+        "201":
+          description: "创建成功"
+          headers:
+            Location:
+              required: true
+              description: "管理员草稿的公开路径。"
+              schema:
+                type: "string"
+                pattern: "^/api/question/admin/[1-9][0-9]{0,18}/draft$"
+              example: "/api/question/admin/1001/draft"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/CreatedQuestionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/admin/{id}/draft":
+    parameters:
+      - $ref: "#/components/parameters/QuestionId"
+    get:
+      tags: ["Question Admin"]
+      operationId: "getQuestionDraft"
+      summary: "读取管理员草稿"
+      description: "需要管理员角色。该路径可返回隐藏用例，响应不可缓存。"
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "includeCases"
+          in: "query"
+          description: "为 true 时包含当前草稿用例数组；从未上传时返回空数组。默认为 false。"
+          schema:
+            type: "boolean"
+            default: false
+      responses:
+        "200":
+          description: "草稿及发布元数据"
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: "string"
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/QuestionDraftResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/{id}/draft":
+    parameters:
+      - $ref: "#/components/parameters/QuestionId"
+    put:
+      tags: ["Question Admin"]
+      operationId: "replaceQuestionDraft"
+      summary: "全量替换题面草稿"
+      description: "锁定题目并校验 expectedDraftVersion；成功后草稿版本加 1，发布指针保持原值。"
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/ReplaceQuestionDraftRequest"
+      responses:
+        "200":
+          description: "草稿已更新"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/DraftEditResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DraftConflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/{id}/draft/cases":
+    parameters:
+      - $ref: "#/components/parameters/QuestionId"
+    put:
+      tags: ["Question Admin"]
+      operationId: "replaceQuestionDraftCases"
+      summary: "全量替换草稿用例与限制"
+      description: "先保存内容寻址对象并校验摘要，再原子替换当前草稿用例集。单条输入、预期输出各不超过 64 KiB；整批两者分别不超过 1 MiB，按解码后的 UTF-8 字节数计算。请求 JSON 体最大 16 MiB。"
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/ReplaceQuestionCasesRequest"
+      responses:
+        "200":
+          description: "草稿用例集已替换"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/CasesEditResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DraftConflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/{id}/publish":
+    parameters:
+      - $ref: "#/components/parameters/QuestionId"
+    post:
+      tags: ["Question Admin"]
+      operationId: "publishQuestionRevision"
+      summary: "发布草稿或恢复上架"
+      description: "在同一事务校验草稿版本和发布版本，复用或创建快照并切换公开指针。校验编译、用例执行、容器启动和采集总预算。当前指针已指向目标快照且状态为 PUBLISHED 时，按最新或紧邻的发布版本接受幂等重放。"
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/PublishQuestionRequest"
+      responses:
+        "200":
+          description: "已发布或返回符合重放条件的当前发布快照"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PublishedQuestionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/PublishConflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/api/question/{id}/offline":
+    parameters:
+      - $ref: "#/components/parameters/QuestionId"
+    post:
+      tags: ["Question Admin"]
+      operationId: "takeQuestionOffline"
+      summary: "下架题目"
+      description: "下架后保留原发布指针和快照供旧任务使用。当前为 OFFLINE 且发布版本等于请求值或请求值加 1 时返回当前结果。其余过期请求返回冲突。"
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/OfflineQuestionRequest"
+      responses:
+        "200":
+          description: "已下架或返回符合重放条件的当前结果"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/OfflineQuestionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/OfflineConflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  "/inner/sandbox/execute":
+    post:
+      tags: ["Sandbox Internal"]
+      operationId: "executeSandboxSubmission"
+      summary: "执行固定版本的判题任务"
+      description: "仅允许 Judge 服务通过内部网络调用。输入顺序等于版本清单顺序；成功响应必须回显提交 ID 和代次。timeLimitMs 从启动用户程序计时，含运行时初始化，容器准备只计入整单预算。memoryLimitKiB 是运行容器的总内存上限，包含语言运行时及子进程开销。满载 429 保证未预留执行资源、未创建容器或产物。网络错误、503 或不符合本契约的 429 走执行故障重试。"
+      security:
+        - judgeServiceToken: []
+      servers:
+        - url: "https://sandbox.internal"
+          description: "私网沙箱示例地址。按部署替换，通过 TLS 验证调用方使用的服务端身份。"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/SandboxExecuteRequest"
+      responses:
+        "200":
+          description: "编译拒绝、完整执行结果或本次执行故障"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/SandboxExecuteResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "429":
+          description: "沙箱无可用槽位且本次执行尚未开始。"
+          headers:
+            Retry-After:
+              required: true
+              description: "重新调度前至少等待的整数秒。"
+              schema:
+                type: "integer"
+                minimum: 1
+                maximum: 60
+              example: 3
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/SandboxCapacityResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    QuestionInternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "网关校验 JWT 与会话，服务校验管理员角色。"
+    judgeServiceToken:
+      type: "apiKey"
+      in: "header"
+      name: "X-Internal-Token"
+      description: "仅持有 Judge 凭据的内部调用方可用。"
+  parameters:
+    QuestionId:
+      name: "id"
+      in: "path"
+      required: true
+      schema:
+        $ref: "#/components/schemas/BigIntId"
+  schemas:
+    QuestionDraftListResponse:
+      type: object
+      required: ["code", "message", "data"]
+      properties:
+        code: {type: integer, const: 0}
+        message: {type: string}
+        data:
+          type: object
+          required: ["records", "total", "current", "pageSize"]
+          properties:
+            total: {type: integer, minimum: 0}
+            current: {type: integer, minimum: 1}
+            pageSize: {type: integer, minimum: 1, maximum: 100}
+            records:
+              type: array
+              items:
+                type: object
+                required: ["questionId", "title", "draftVersion", "publicationVersion", "publicationStatus",
+                           "publishedRevisionId"]
+                properties:
+                  questionId:
+                    $ref: "#/components/schemas/BigIntId"
+                  title: {type: string}
+                  draftVersion:
+                    $ref: "#/components/schemas/DraftVersion"
+                  publicationVersion:
+                    $ref: "#/components/schemas/PublicationVersion"
+                  publicationStatus:
+                    enum: ["DRAFT", "PUBLISHED", "OFFLINE"]
+                  publishedRevisionId:
+                    $ref: "#/components/schemas/NullableBigIntId"
+    BigIntId:
+      type: "string"
+      pattern: "^[1-9][0-9]{0,18}$"
+      description: "正十进制字符串。服务端另外校验不超过 9223372036854775807。"
+      examples: ["1001"]
+    NullableBigIntId:
+      anyOf:
+        - $ref: "#/components/schemas/BigIntId"
+        - type: "null"
+    DraftVersion:
+      type: "integer"
+      minimum: 1
+      maximum: 2147483647
+    PublicationVersion:
+      type: "integer"
+      minimum: 0
+      maximum: 4294967295
+    QuestionFields:
+      type: "object"
+      required: ["title","content","tags","difficulty"]
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 512
+          pattern: "\\S"
+        content:
+          type: "string"
+          minLength: 1
+          maxLength: 262144
+          pattern: "\\S"
+          description: "UTF-8 编码后最多 256 KiB。"
+        tags:
+          type: "array"
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 32
+        difficulty:
+          type: "integer"
+          enum: [0,1,2]
+      additionalProperties: false
+    CreatedQuestionResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["questionId","draftVersion","publicationVersion","publicationStatus","publishedRevisionId"]
+          properties:
+            questionId:
+              $ref: "#/components/schemas/BigIntId"
+            draftVersion:
+              type: "integer"
+              const: 1
+            publicationVersion:
+              type: "integer"
+              const: 0
+            publicationStatus:
+              type: "string"
+              const: "DRAFT"
+            publishedRevisionId:
+              type: "null"
+          additionalProperties: false
+      additionalProperties: false
+    QuestionDraftResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["questionId","draftVersion","publicationVersion","publicationStatus","publishedRevisionId","title","content","tags","difficulty","caseCount","timeLimitMs","memoryLimitKiB"]
+          properties:
+            questionId:
+              $ref: "#/components/schemas/BigIntId"
+            draftVersion:
+              $ref: "#/components/schemas/DraftVersion"
+            publicationVersion:
+              $ref: "#/components/schemas/PublicationVersion"
+            publicationStatus:
+              type: "string"
+              enum: ["DRAFT","PUBLISHED","OFFLINE"]
+            publishedRevisionId:
+              $ref: "#/components/schemas/NullableBigIntId"
+            title:
+              type: "string"
+              minLength: 1
+              maxLength: 512
+              pattern: "\\S"
+            content:
+              type: "string"
+              minLength: 1
+              maxLength: 262144
+              pattern: "\\S"
+              description: "UTF-8 编码后最多 256 KiB。"
+            tags:
+              type: "array"
+              maxItems: 20
+              uniqueItems: true
+              items:
+                type: "string"
+                minLength: 1
+                maxLength: 32
+            difficulty:
+              type: "integer"
+              enum: [0,1,2]
+            caseCount:
+              type: "integer"
+              minimum: 0
+              maximum: 16
+            timeLimitMs:
+              anyOf:
+                - type: "integer"
+                  minimum: 1
+                  maximum: 3000
+                - type: "null"
+            memoryLimitKiB:
+              anyOf:
+                - type: "integer"
+                  minimum: 65536
+                  maximum: 262144
+                - type: "null"
+            cases:
+              type: "array"
+              maxItems: 16
+              items:
+                $ref: "#/components/schemas/DraftCase"
+          additionalProperties: false
+          allOf:
+            - if:
+                properties:
+                  caseCount:
+                    const: 0
+              then:
+                properties:
+                  timeLimitMs:
+                    type: "null"
+                  memoryLimitKiB:
+                    type: "null"
+                  cases:
+                    maxItems: 0
+              else:
+                properties:
+                  timeLimitMs:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 3000
+                  memoryLimitKiB:
+                    type: "integer"
+                    minimum: 65536
+                    maximum: 262144
+                  cases:
+                    minItems: 1
+            - if:
+                properties:
+                  publicationStatus:
+                    const: "DRAFT"
+              then:
+                properties:
+                  publishedRevisionId:
+                    type: "null"
+              else:
+                properties:
+                  publishedRevisionId:
+                    $ref: "#/components/schemas/BigIntId"
+      additionalProperties: false
+    ReplaceQuestionDraftRequest:
+      type: "object"
+      required: ["title","content","tags","difficulty","expectedDraftVersion"]
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 512
+          pattern: "\\S"
+        content:
+          type: "string"
+          minLength: 1
+          maxLength: 262144
+          pattern: "\\S"
+          description: "UTF-8 编码后最多 256 KiB。"
+        tags:
+          type: "array"
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 32
+        difficulty:
+          type: "integer"
+          enum: [0,1,2]
+        expectedDraftVersion:
+          $ref: "#/components/schemas/DraftVersion"
+      additionalProperties: false
+    ReplaceQuestionCasesRequest:
+      type: "object"
+      required: ["expectedDraftVersion","timeLimitMs","memoryLimitKiB","cases"]
+      properties:
+        expectedDraftVersion:
+          $ref: "#/components/schemas/DraftVersion"
+        timeLimitMs:
+          type: "integer"
+          minimum: 1
+          maximum: 3000
+        memoryLimitKiB:
+          type: "integer"
+          minimum: 65536
+          maximum: 262144
+        cases:
+          type: "array"
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/DraftCase"
+      additionalProperties: false
+    DraftCase:
+      type: "object"
+      required: ["input","expectedOutput"]
+      properties:
+        input:
+          type: "string"
+          maxLength: 65536
+          description: "解码后 UTF-8 字节数最多 65,536。"
+        expectedOutput:
+          type: "string"
+          maxLength: 65536
+          description: "解码后 UTF-8 字节数最多 65,536。"
+      additionalProperties: false
+    DraftEditResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["draftVersion"]
+          properties:
+            draftVersion:
+              $ref: "#/components/schemas/DraftVersion"
+          additionalProperties: false
+      additionalProperties: false
+    CasesEditResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["draftVersion","caseCount"]
+          properties:
+            draftVersion:
+              $ref: "#/components/schemas/DraftVersion"
+            caseCount:
+              type: "integer"
+              minimum: 1
+              maximum: 16
+          additionalProperties: false
+      additionalProperties: false
+    PublishQuestionRequest:
+      type: "object"
+      required: ["expectedDraftVersion","expectedPublicationVersion"]
+      properties:
+        expectedDraftVersion:
+          $ref: "#/components/schemas/DraftVersion"
+        expectedPublicationVersion:
+          $ref: "#/components/schemas/PublicationVersion"
+      additionalProperties: false
+    OfflineQuestionRequest:
+      type: "object"
+      required: ["expectedPublicationVersion"]
+      properties:
+        expectedPublicationVersion:
+          $ref: "#/components/schemas/PublicationVersion"
+      additionalProperties: false
+    PublishedQuestionResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["questionId","draftVersion","publicationVersion","publicationStatus","publishedRevisionId"]
+          properties:
+            questionId:
+              $ref: "#/components/schemas/BigIntId"
+            draftVersion:
+              $ref: "#/components/schemas/DraftVersion"
+            publicationVersion:
+              $ref: "#/components/schemas/PublicationVersion"
+            publicationStatus:
+              type: "string"
+              const: "PUBLISHED"
+            publishedRevisionId:
+              $ref: "#/components/schemas/BigIntId"
+          additionalProperties: false
+      additionalProperties: false
+    OfflineQuestionResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["questionId","draftVersion","publicationVersion","publicationStatus","publishedRevisionId"]
+          properties:
+            questionId:
+              $ref: "#/components/schemas/BigIntId"
+            draftVersion:
+              $ref: "#/components/schemas/DraftVersion"
+            publicationVersion:
+              $ref: "#/components/schemas/PublicationVersion"
+            publicationStatus:
+              type: "string"
+              const: "OFFLINE"
+            publishedRevisionId:
+              $ref: "#/components/schemas/BigIntId"
+          additionalProperties: false
+      additionalProperties: false
+    SandboxExecuteRequest:
+      type: "object"
+      required: ["submitId","generation","code","language","executionBudgetMs","imageDigest","inputs","timeLimitMs","memoryLimitKiB"]
+      properties:
+        submitId:
+          $ref: "#/components/schemas/BigIntId"
+        generation:
+          type: "integer"
+          minimum: 1
+          maximum: 3
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 65536
+          description: "源码按 UTF-8 计最多 65,536 字节。"
+        language:
+          type: "string"
+          enum: ["java","python","c","cpp","go"]
+        executionBudgetMs:
+          type: "integer"
+          minimum: 1
+          maximum: 60000
+        imageDigest:
+          type: "string"
+          pattern: "^sha256:[0-9a-f]{64}$"
+        inputs:
+          type: "array"
+          minItems: 1
+          maxItems: 16
+          items:
+            type: "string"
+            maxLength: 65536
+            description: "解码后 UTF-8 字节数最多 65,536。"
+          description: "按版本清单排序，整批输入按解码后 UTF-8 计最多 1 MiB；JSON 请求与响应体各限 8 MiB。"
+        timeLimitMs:
+          type: "integer"
+          minimum: 1
+          maximum: 3000
+        memoryLimitKiB:
+          type: "integer"
+          minimum: 65536
+          maximum: 262144
+      additionalProperties: false
+    SandboxExecuteResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 0
+        message:
+          type: "string"
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/SandboxCompleted"
+            - $ref: "#/components/schemas/SandboxCompileRejected"
+            - $ref: "#/components/schemas/SandboxExecutionFailed"
+      additionalProperties: false
+    SandboxCompleted:
+      type: "object"
+      required: ["submitId","generation","outcome","cases"]
+      properties:
+        submitId:
+          $ref: "#/components/schemas/BigIntId"
+        generation:
+          type: "integer"
+          minimum: 1
+          maximum: 3
+        outcome:
+          type: "string"
+          const: "COMPLETED"
+        cases:
+          type: "array"
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/SandboxCaseResult"
+          description: "必须与请求输入数量和顺序相同；整批输出按解码后 UTF-8 计最多 1 MiB。"
+      additionalProperties: false
+    SandboxCompileRejected:
+      type: "object"
+      required: ["submitId","generation","outcome","reason"]
+      properties:
+        submitId:
+          $ref: "#/components/schemas/BigIntId"
+        generation:
+          type: "integer"
+          minimum: 1
+          maximum: 3
+        outcome:
+          type: "string"
+          const: "COMPILE_REJECTED"
+        reason:
+          type: "string"
+          enum: ["SOURCE_ERROR","RESOURCE_LIMIT"]
+      additionalProperties: false
+    SandboxExecutionFailed:
+      type: "object"
+      required: ["submitId","generation","outcome","reason"]
+      properties:
+        submitId:
+          $ref: "#/components/schemas/BigIntId"
+        generation:
+          type: "integer"
+          minimum: 1
+          maximum: 3
+        outcome:
+          type: "string"
+          const: "EXECUTION_FAILED"
+        reason:
+          type: "string"
+          enum: ["RUNNER_FAILURE","EXECUTION_DEADLINE"]
+      additionalProperties: false
+    SandboxCaseResult:
+      type: "object"
+      required: ["index","terminationReason","exitCode","output","timeMs","memoryKiB"]
+      properties:
+        index:
+          type: "integer"
+          minimum: 0
+          maximum: 15
+        terminationReason:
+          type: "string"
+          enum: ["EXITED","TIMEOUT","OOM","OUTPUT_LIMIT","INVALID_OUTPUT"]
+        exitCode:
+          anyOf:
+            - type: "integer"
+            - type: "null"
+        output:
+          anyOf:
+            - type: "string"
+              maxLength: 65536
+              description: "解码后 UTF-8 字节数最多 65,536。"
+            - type: "null"
+        timeMs:
+          type: "integer"
+          minimum: 0
+        memoryKiB:
+          anyOf:
+            - type: "integer"
+              minimum: 0
+            - type: "null"
+      additionalProperties: false
+      allOf:
+        - if:
+            properties:
+              terminationReason:
+                const: "EXITED"
+          then:
+            properties:
+              exitCode:
+                type: "integer"
+          else:
+            properties:
+              output:
+                type: "null"
+        - if:
+            properties:
+              terminationReason:
+                const: "EXITED"
+              exitCode:
+                const: 0
+          then:
+            properties:
+              output:
+                type: "string"
+                maxLength: 65536
+                description: "解码后 UTF-8 字节数最多 65,536。"
+    InvalidRequest:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40000
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    Unauthorized:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40100
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    Forbidden:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40300
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    NotFound:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40400
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    DraftConflict:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40900
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["reasonCode"]
+          properties:
+            reasonCode:
+              type: "string"
+              enum: ["VERSION_CONFLICT"]
+          additionalProperties: false
+      additionalProperties: false
+    PublishConflict:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40900
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["reasonCode"]
+          properties:
+            reasonCode:
+              type: "string"
+              enum: ["VERSION_CONFLICT","DRAFT_NOT_PUBLISHABLE"]
+          additionalProperties: false
+      additionalProperties: false
+    OfflineConflict:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 40900
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["reasonCode"]
+          properties:
+            reasonCode:
+              type: "string"
+              enum: ["VERSION_CONFLICT","NEVER_PUBLISHED"]
+          additionalProperties: false
+      additionalProperties: false
+    TooLarge:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 41300
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    SandboxCapacityResponse:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 42900
+        message:
+          type: "string"
+        data:
+          type: "object"
+          required: ["reasonCode"]
+          properties:
+            reasonCode:
+              type: "string"
+              const: "SANDBOX_CAPACITY"
+          additionalProperties: false
+      additionalProperties: false
+    InternalError:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 50000
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+    Unavailable:
+      type: "object"
+      required: ["code","message","data"]
+      properties:
+        code:
+          type: "integer"
+          const: 50300
+        message:
+          type: "string"
+        data:
+          anyOf:
+            - type: "object"
+            - type: "null"
+      additionalProperties: false
+  responses:
+    InvalidRequest:
+      description: "参数、版本格式或执行预算无效。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/InvalidRequest"
+    Unauthorized:
+      description: "缺少有效凭据。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Unauthorized"
+    Forbidden:
+      description: "缺少管理员角色或内部调用权限。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Forbidden"
+    NotFound:
+      description: "题目不存在。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/NotFound"
+    DraftConflict:
+      description: "当前草稿版本与请求不匹配。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/DraftConflict"
+    PublishConflict:
+      description: "版本冲突或草稿尚不可发布。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/PublishConflict"
+    OfflineConflict:
+      description: "版本冲突或题目从未发布。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/OfflineConflict"
+    TooLarge:
+      description: "请求体超过大小限制。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/TooLarge"
+    InternalError:
+      description: "服务内部错误。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/InternalError"
+    Unavailable:
+      description: "依赖或执行节点暂不可用。"
+      content:
+        "application/json":
+          schema:
+            $ref: "#/components/schemas/Unavailable"

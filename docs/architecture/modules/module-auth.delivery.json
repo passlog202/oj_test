@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "013a0400-1932-4960-8473-b7eed9dbad98",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-auth.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-auth.html",
+  "specification": {
+    "sha256": "8a0e4ed4fe401936125e1b81f4a11af8c997649bbc2e8ca04f59a3e21ff6d1f9",
+    "bytes": 3232
+  },
+  "artifact": {
+    "sha256": "4c791d871e21270c24761c6ceaeee7a0db83986d8f3c31151dc5ce2620cfa388",
+    "bytes": 935307
+  }
+}

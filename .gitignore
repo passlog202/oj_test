@@ -1,0 +1,11 @@
+target/
+data/
+deploy/.backend.env
+deploy/jwt-private.pem
+deploy/jwt-public.pem
+__pycache__/
+.pytest_cache/
+.hypothesis/
+.archify/
+.ua/
+/reports/

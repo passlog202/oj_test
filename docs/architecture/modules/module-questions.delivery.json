@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "38892e1c-a4a0-42e7-a9ef-961eca2f0fe2",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "F:\\coding\\project\\ojcode\\.archify\\architecture-modules-20261124\\module-questions.candidate.json",
+  "output": "F:\\coding\\project\\ojcode\\docs\\architecture\\modules\\module-questions.html",
+  "specification": {
+    "sha256": "50ffaa4efca8a519a09297e447985d64b64fe5ac1d3b34194d2d3707332d1ee9",
+    "bytes": 3207
+  },
+  "artifact": {
+    "sha256": "144711fa1b437a2d4a8e196fa824da4d4335feba266df07036caaeba0d9c618f",
+    "bytes": 933585
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OJ RabbitMQ judge events",
+  "$comment": "OJ architecture baseline v1.9.0.",
+  "$defs": {
+    "judgeSubmit": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "eventId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "submitId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "eventId",
+        "submitId",
+        "generation"
+      ]
+    },
+    "judgeFinished": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "eventId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "submitId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "questionId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "eventId",
+        "submitId",
+        "generation",
+        "questionId",
+        "accepted"
+      ]
+    }
+  },
+  "description": "Use $defs/judgeSubmit for oj.judge.submit and $defs/judgeFinished for oj.judge.finished."
+}

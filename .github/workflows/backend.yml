@@ -1,0 +1,45 @@
+name: Backend verification
+
+on:
+  push:
+    paths:
+      - 'oj-*/**'
+      - 'contracts/**'
+      - 'config/checkstyle/**'
+      - 'scripts/check_judge_status.py'
+      - '在线判题系统（OJ）-架构设计框架.md'
+      - 'pom.xml'
+      - 'mvnw'
+      - '.mvn/**'
+      - '.github/workflows/backend.yml'
+  pull_request:
+    paths:
+      - 'oj-*/**'
+      - 'contracts/**'
+      - 'config/checkstyle/**'
+      - 'scripts/check_judge_status.py'
+      - '在线判题系统（OJ）-架构设计框架.md'
+      - 'pom.xml'
+      - 'mvnw'
+      - '.mvn/**'
+      - '.github/workflows/backend.yml'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: sh mvnw --batch-mode verify
+      - run: python3 scripts/check_judge_status.py
+      - run: python3 -m unittest discover -s oj-code-sandbox
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jacoco-coverage
+          path: oj-backend/target/site/jacoco/
+          if-no-files-found: warn
