@@ -31,6 +31,7 @@ public class JudgeWorker implements AutoCloseable {
     private final Semaphore permits;
     private final ExecutorService executor;
     private volatile SubmissionProgressHub progressHub;
+    private volatile ContestService contestService;
     private volatile boolean closing;
 
     public JudgeWorker(JudgeRepository submissions, QuestionPort questions, SandboxClient sandbox,
@@ -58,6 +59,11 @@ public class JudgeWorker implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         });
+    }
+
+    @Autowired(required = false)
+    void setContestService(ContestService contestService) {
+        this.contestService = contestService;
     }
 
     @Scheduled(fixedDelayString = "${oj.worker.delay-ms:50}")
@@ -144,6 +150,9 @@ public class JudgeWorker implements AutoCloseable {
         return switch (outcome) {
             case SandboxClient.Result result -> {
                 submissions.finish(job, result.judgement());
+                if (contestService != null) {
+                    contestService.evictAllBoards();
+                }
                 publishProgress(job.id(), JudgeRepository.ProgressCode.RESULT_READY);
                 LOG.info("judge_timing submitId={} generation={} loadCasesMs={} sandboxMs={} finishMs={}",
                         job.id(), job.generation(), TimeUnit.NANOSECONDS.toMillis(loaded - started),

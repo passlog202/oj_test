@@ -205,9 +205,13 @@ class ContestService {
         });
     }
 
-    private void evictBoard(long id) {
+    void evictBoard(long id) {
         boardCache.remove(new BoardKey(id, true));
         boardCache.remove(new BoardKey(id, false));
+    }
+
+    void evictAllBoards() {
+        boardCache.clear();
     }
 
     private static ReentrantLock[] initLocks(int count) {

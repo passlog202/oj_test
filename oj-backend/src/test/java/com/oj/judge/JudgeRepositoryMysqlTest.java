@@ -148,6 +148,7 @@ class JudgeRepositoryMysqlTest {
             assertTrue(before.masked());
             assertEquals(0, before.records().getFirst().solvedCount());
             judge.finish(job, ACCEPTED);
+            service.evictBoard(contest);
             var after = service.leaderboard(contest, false, 1, 10);
             assertTrue(after.masked());
             var rank = after.records().getFirst();
