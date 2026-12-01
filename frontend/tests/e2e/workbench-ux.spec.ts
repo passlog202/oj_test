@@ -193,21 +193,8 @@ test('workbench persists local draft, navigates stepper, transfers sample to scr
       json: success({ submitId: '881' }),
     })
   })
-  await page.route('**/api/judge/status/881', (route) =>
-    route.fulfill({
-      json: success({
-        submitId: '881',
-        status: 'ACCEPTED',
-        judgeInfo: {
-          reasonCode: 'ACCEPTED',
-          message: '通过',
-          passedCount: 1,
-          totalCount: 1,
-          time: 3,
-          memory: 4096,
-        },
-      }),
-    }),
+  await page.route('**/api/judge/progress/881?*', (route) =>
+    route.fulfill({ json: success({ submitId: '881', progressCode: 'RESULT_READY' }) }),
   )
   await page.route('**/api/judge/detail/881', (route) =>
     route.fulfill({

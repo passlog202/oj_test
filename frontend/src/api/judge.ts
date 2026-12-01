@@ -76,6 +76,90 @@ const metadata = z.object({
   language: languageCode,
   createdAt: z.iso.datetime(),
 })
+const progressSchema = z.object({
+  submitId: submitIdSchema,
+  progressCode: z.enum(['QUEUED', 'DISPATCHING', 'SANDBOX_ACCEPTED', 'RESULT_READY']),
+})
+
+export type SubmissionProgress = z.infer<typeof progressSchema>
+
+export async function streamSubmissionProgress(
+  submitId: string,
+  onProgress: (progress: SubmissionProgress) => void,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (!submitIdSchema.safeParse(submitId).success) throw new RequestError('提交编号无效', 400)
+  const session = useSessionStore()
+  if (!session.token) throw new RequestError('请先登录', 401)
+  const response = await fetch(`/api/judge/progress/${encodeURIComponent(submitId)}/stream`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      Accept: 'text/event-stream',
+    },
+    cache: 'no-store',
+    signal,
+  })
+  if (!response.ok) {
+    throw new RequestError('实时订阅失败', response.status, 'api', {
+      traceId: responseTraceId(response),
+    })
+  }
+  if (!response.body) return false
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let ready = false
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+        if (dataLines.length === 0) continue
+        const parsed = progressSchema.safeParse(JSON.parse(dataLines.join('\n')))
+        if (!parsed.success || parsed.data.submitId !== submitId) continue
+        onProgress(parsed.data)
+        if (parsed.data.progressCode === 'RESULT_READY') {
+          ready = true
+          return true
+        }
+      }
+    }
+    return ready
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+export async function querySubmissionProgress(
+  submitId: string,
+  waitMs: number,
+  signal: AbortSignal,
+) {
+  if (!submitIdSchema.safeParse(submitId).success) throw new RequestError('提交编号无效', 400)
+  const result = await useSessionStore().read(
+    signal,
+    (opts) =>
+      core.GET('/api/judge/progress/{id}', {
+        ...opts,
+        params: { path: { id: submitId }, query: { waitMs } },
+        cache: 'no-store',
+      }),
+    8000,
+  )
+  return unpack(
+    result,
+    progressSchema.refine((value) => value.submitId === submitId),
+  )
+}
+
 export async function querySubmission(submitId: string, detail: boolean, signal: AbortSignal) {
   if (!submitIdSchema.safeParse(submitId).success) throw new RequestError('提交编号无效', 400)
   const result = await useSessionStore().read(

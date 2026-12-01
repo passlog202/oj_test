@@ -3,6 +3,7 @@ package com.oj.user;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -53,10 +54,16 @@ class UserRegistrationTest {
     }
 
     @Test
-    void publicRegistrationKeepsTheUserRole() {
-        controller.register(request);
+    void publicRegistrationKeepsTheUserRoleAndIssuesSessionToken() {
+        when(users.insert(eq("qa.new-admin"), anyString(), eq("qa.new-admin"), eq("user"))).thenReturn(17L);
+        when(sessions.issue(any(UserRepository.User.class))).thenReturn("reg-session-token");
+
+        var response = controller.register(request);
 
         verify(users).insert(eq("qa.new-admin"), anyString(), eq("qa.new-admin"), eq("user"));
+        assertEquals("reg-session-token", response.data().token());
+        assertEquals("17", response.data().user().get("id"));
+        assertEquals("user", response.data().user().get("userRole"));
     }
 
     @Test

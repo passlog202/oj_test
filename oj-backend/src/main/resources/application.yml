@@ -1,6 +1,9 @@
 spring:
   application:
     name: oj-backend
+  threads:
+    virtual:
+      enabled: ${OJ_VIRTUAL_THREADS:true}
   autoconfigure:
     exclude: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
   task:
@@ -28,6 +31,10 @@ spring:
 server:
   address: ${OJ_BIND_ADDRESS:127.0.0.1}
   port: ${OJ_PORT:8100}
+  tomcat:
+    max-connections: ${OJ_TOMCAT_MAX_CONNECTIONS:10000}
+    accept-count: ${OJ_TOMCAT_ACCEPT_COUNT:1000}
+    keep-alive-timeout: ${OJ_TOMCAT_KEEP_ALIVE_TIMEOUT:15s}
   error:
     include-message: never
 springdoc:
@@ -46,9 +53,10 @@ oj:
     jdbc-prefix: ${OJ_DB_JDBC_PREFIX:jdbc:mysql://127.0.0.1:${OJ_MYSQL_PORT:3306}}
     jdbc-options: ${OJ_DB_JDBC_OPTIONS:sslMode=DISABLED&allowPublicKeyRetrieval=true}
     pool-size: ${OJ_DB_POOL_SIZE:24}
+    connection-timeout-ms: ${OJ_DB_CONNECTION_TIMEOUT_MS:2000}
   cases-directory: ${OJ_CASES_DIRECTORY:./data/cases}
   sandbox:
-    url: ${OJ_SANDBOX_URL:}
+    url: ${OJ_SANDBOX_URLS:${OJ_SANDBOX_URL:}}
     token: ${OJ_SANDBOX_TOKEN:}
     fixtures: ${OJ_SANDBOX_FIXTURES:false}
 ---

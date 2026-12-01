@@ -1,18 +1,22 @@
 """Docker sandbox for a dedicated Linux execution node."""
 import hashlib
 import hmac
+import http.client
 import io
 import json
 import logging
 import os
 import re
 import selectors
+import socket
 import ssl
+import struct
 import subprocess
 import tarfile
 import tempfile
 import threading
 import time
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -80,15 +84,59 @@ def validate(payload, images):
         raise ValueError()
 
 
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path, timeout=5):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = str(socket_path)
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.socket_path)
+        self.sock = sock
+
+
 class DockerRunner:
-    def __init__(self, images, socket, worker, work, launcher):
+    def __init__(self, images, socket_path, worker, work, launcher):
         self.images = images
+        self.socket_path = str(socket_path)
         self.launcher = launcher
         self.meter_prefix = "ojsandbox" + hashlib.sha256(worker.encode("ascii")).hexdigest()[:16]
-        self.prefix = ("docker", "--host", f"unix://{socket}")
+        self.prefix = ("docker", "--host", f"unix://{socket_path}")
         self.worker = worker
         self.work = work
         self.cleanup_failed = threading.Event()
+        self._conn = threading.local()
+
+    def _api(self, method, path, body=None, timeout=5):
+        payload = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Host": "localhost"}
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            headers["Content-Length"] = str(len(payload))
+        for attempt in range(2):
+            conn = getattr(self._conn, "http", None)
+            if conn is None:
+                conn = _UnixHTTPConnection(self.socket_path, timeout=timeout)
+                self._conn.http = conn
+            else:
+                conn.timeout = timeout
+                if conn.sock is not None:
+                    conn.sock.settimeout(timeout)
+            try:
+                conn.request(method, path, body=payload, headers=headers)
+                response = conn.getresponse()
+                data = response.read()
+                return response.status, data
+            except (OSError, http.client.HTTPException) as error:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                self._conn.http = None
+                if attempt == 1:
+                    raise RunnerFailure() from error
+        raise RunnerFailure()
 
     def docker(self, *args, timeout=5, check=True):
         try:
@@ -136,7 +184,8 @@ class DockerRunner:
                     raise RunnerFailure(f"Runtime measurement probe failed for {image}")
 
     def execute(self, payload):
-        overall = time.monotonic() + payload["executionBudgetMs"] / 1000
+        started = time.monotonic()
+        overall = started + payload["executionBudgetMs"] / 1000
         language = payload["language"]
         tool = TOOLCHAINS[language]
         image = self.images[language, payload["imageDigest"]]
@@ -149,9 +198,11 @@ class DockerRunner:
             source_file = source / tool.source
             source_file.write_bytes(payload["code"].encode("utf-8"))
             source_file.chmod(0o444)
+            compile_start = time.monotonic()
             output, _, reason, exit_code, _ = self.container(
                 image, source, None, 256 * KIB, ("/bin/sh", "-c", tool.prepare),
                 overall, 10, ARCHIVE_LIMIT, go_build=language == "go")
+            compile_ms = round((time.monotonic() - compile_start) * 1000)
             if reason in ("OOM", "OUTPUT_LIMIT", "TIMEOUT"):
                 return {"outcome": "COMPILE_REJECTED", "reason": "RESOURCE_LIMIT"}
             if exit_code == 42:
@@ -165,6 +216,7 @@ class DockerRunner:
             if language == "java":
                 heap = payload["memoryLimitKiB"] * 70 // (100 * KIB)
                 command = (command[0], f"-Xmx{heap}m", *command[1:])
+            cases_start = time.monotonic()
             for index, value in enumerate(payload["inputs"]):
                 path = source / "input"
                 path.unlink(missing_ok=True)
@@ -182,45 +234,89 @@ class DockerRunner:
                 results.append({"index": index, "terminationReason": reason,
                                 "exitCode": exit_code, "output": observed,
                                 "timeMs": elapsed, "memoryKiB": peak})
+            cases_ms = round((time.monotonic() - cases_start) * 1000)
+        logging.info(
+            "sandbox_timing submitId=%s generation=%d language=%s cases=%d compileMs=%d "
+            "caseWallMs=%d caseProgramMs=%d totalMs=%d",
+            payload["submitId"], payload["generation"], language, len(results), compile_ms, cases_ms,
+            sum(item["timeMs"] for item in results), round((time.monotonic() - started) * 1000))
         missing = sum(item["memoryKiB"] is None for item in results)
         logging.log(logging.WARNING if missing else logging.INFO,
                     "memory_measurement worker=%s language=%s cases=%d missing=%d",
                     self.worker, language, len(results), missing)
         return {"outcome": "COMPLETED", "cases": results}
 
+    def create_container(self, name, image, source, artifacts, memory_kib, entry, meter, timeout, go_build=False):
+        memory = memory_kib * KIB
+        work_size, tmp_size = ("8m", "32m") if go_build else ("8m", "8m")
+        mounts = [{"Type": "bind", "Source": str(source), "Target": "/source", "ReadOnly": True}]
+        host_config = {
+            "NetworkMode": "none",
+            "ReadonlyRootfs": True,
+            "IpcMode": "none",
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges"],
+            "PidsLimit": 64,
+            "NanoCpus": 1_000_000_000,
+            "Memory": memory,
+            "MemorySwap": memory,
+            "LogConfig": {"Type": "none"},
+            "Tmpfs": {
+                "/work": f"rw,noexec,nosuid,nodev,size={work_size},mode=1777",
+                "/tmp": f"rw,noexec,nosuid,nodev,size={tmp_size},mode=1777",
+            },
+            "Mounts": mounts,
+        }
+        if meter is None:
+            host_config["Init"] = True
+            entrypoint = [entry[0]]
+            cmd = list(entry[1:])
+        else:
+            host_config["CgroupParent"] = meter.slice
+            mounts.append({"Type": "bind", "Source": str(artifacts), "Target": "/artifacts", "ReadOnly": True})
+            mounts.append({"Type": "bind", "Source": str(self.launcher), "Target": "/oj-launcher", "ReadOnly": True})
+            entrypoint = ["/oj-launcher"]
+            cmd = list(entry)
+        spec = {
+            "Image": image,
+            "User": "65532:65532",
+            "NetworkDisabled": True,
+            "AttachStdin": False,
+            "AttachStdout": True,
+            "AttachStderr": True,
+            "Labels": {LABEL: self.worker},
+            "Entrypoint": entrypoint,
+            "Cmd": cmd,
+            "HostConfig": host_config,
+        }
+        status, _ = self._api("POST", f"/containers/create?name={urllib.parse.quote(name, safe='')}",
+                              body=spec, timeout=timeout)
+        if status != 201:
+            raise RunnerFailure()
+
+    def inspect_state(self, name, timeout):
+        status, data = self._api("GET", f"/containers/{urllib.parse.quote(name, safe='')}/json", timeout=timeout)
+        if status != 200:
+            raise RunnerFailure()
+        return json.loads(data).get("State") or {}
+
     def container(self, image, source, artifacts, memory_kib, entry, overall, duration, limit, go_build=False):
         identity = uuid.uuid4().hex
         name = f"oj-{self.worker}-{identity}"
         meter = MemoryMeter(self.meter_prefix, identity) if artifacts is not None else None
-        memory = str(memory_kib * KIB)
-        work_size, tmp_size = ("8m", "32m") if go_build else ("8m", "8m")
-        command = ["create", "--name", name, "--label", f"{LABEL}={self.worker}", "--pull", "never",
-                   "--network", "none", "--read-only", "--ipc", "none",
-                   "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                   "--pids-limit", "64", "--cpus", "1", "--memory", memory, "--memory-swap", memory,
-                   "--log-driver", "none", "--tmpfs", f"/work:rw,noexec,nosuid,nodev,size={work_size},mode=1777",
-                   "--tmpfs", f"/tmp:rw,noexec,nosuid,nodev,size={tmp_size},mode=1777",
-                   "--mount", f"type=bind,source={source},target=/source,readonly"]
-        if meter is None:
-            command.extend(("--init", "--entrypoint", entry[0], image, *entry[1:]))
-        else:
-            command.extend(("--cgroup-parent", meter.slice,
-                            "--mount", f"type=bind,source={artifacts},target=/artifacts,readonly",
-                            "--mount", f"type=bind,source={self.launcher},target=/oj-launcher,readonly",
-                            "--entrypoint", "/oj-launcher", image, *entry))
         removed = False
         try:
             if meter is not None:
                 meter.start()
-            self.docker(*command, timeout=remaining(overall, 5))
+            self.create_container(name, image, source, artifacts, memory_kib, entry, meter,
+                                  remaining(overall, 5), go_build=go_build)
             output, timing, forced = self.capture(name, overall, duration, limit, meter is not None)
             if forced is not None:
                 self.remove(name)
                 removed = True
                 reason, exit_code = forced, None
             else:
-                state = json.loads(self.docker("inspect", "--format", "{{json .State}}", name,
-                                               timeout=remaining(overall, 3)).stdout)
+                state = self.inspect_state(name, remaining(overall, 3))
                 if state.get("Status") != "exited" or state.get("Error"):
                     raise RunnerFailure()
                 exit_code = state["ExitCode"]
@@ -245,47 +341,81 @@ class DockerRunner:
         return output, timing.elapsed(), reason, exit_code, peak
 
     def remove(self, name):
-        outcome = self.docker("rm", "-f", "-v", name, check=False)
-        if outcome.returncode != 0 and b"No such container" not in outcome.stderr:
+        status, _ = self._api("DELETE", f"/containers/{urllib.parse.quote(name, safe='')}?force=1&v=1", timeout=5)
+        if status not in (204, 404):
             raise RunnerFailure()
 
     def capture(self, name, overall, duration, limit, measured):
+        quoted = urllib.parse.quote(name, safe="")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            proc = subprocess.Popen(self.prefix + ("start", "-a", name), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        except OSError as error:
-            raise RunnerFailure() from error
-        output, control = bytearray(), bytearray()
-        stderr_bytes = 0
-        timing = Timing(duration, measured)
-        try:
-            with proc.stdout, proc.stderr, selectors.DefaultSelector() as ready:
-                ready.register(proc.stdout, selectors.EVENT_READ)
-                ready.register(proc.stderr, selectors.EVENT_READ)
-                while ready.get_map():
-                    now = time.monotonic_ns()
-                    if now >= round(overall * 1e9):
-                        raise ExecutionDeadline()
-                    deadline = timing.deadline()
-                    until = overall if deadline is None else min(overall, deadline / 1e9)
-                    events = ready.select(max(0, until - now / 1e9))
-                    # Observe a queued lifecycle signal before deciding an output or time limit.
-                    events.sort(key=lambda item: item[0].fileobj is not proc.stderr)
-                    for key, _ in events:
-                        chunk = os.read(key.fileobj.fileno(), 8192)
-                        if not chunk:
-                            ready.unregister(key.fileobj)
-                        elif key.fileobj is proc.stdout:
-                            output.extend(chunk)
-                        elif measured:
-                            control.extend(chunk)
+            sock.settimeout(remaining(overall, 5))
+            sock.connect(self.socket_path)
+            request = (
+                f"POST /containers/{quoted}/attach?stream=1&stdout=1&stderr=1 HTTP/1.1\r\n"
+                "Host: localhost\r\n"
+                "Connection: Upgrade\r\n"
+                "Upgrade: tcp\r\n"
+                "Content-Length: 0\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(request)
+            buf = bytearray()
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise RunnerFailure()
+                buf.extend(chunk)
+                if len(buf) > 16384:
+                    raise RunnerFailure()
+            header_end = buf.index(b"\r\n\r\n")
+            status_line = bytes(buf[:header_end]).split(b"\r\n", 1)[0]
+            parts = status_line.split(b" ", 2)
+            if len(parts) < 2 or parts[1] not in (b"101", b"200"):
+                raise RunnerFailure()
+            del buf[:header_end + 4]
+
+            start_status, _ = self._api("POST", f"/containers/{quoted}/start", timeout=remaining(overall, 5))
+            if start_status not in (204, 304):
+                raise RunnerFailure()
+
+            sock.setblocking(False)
+            output, control = bytearray(), bytearray()
+            stderr_bytes = 0
+            timing = Timing(duration, measured)
+            eof = False
+
+            def drain_frames():
+                nonlocal stderr_bytes, control
+                # Collect all complete multiplexed frames currently buffered so stderr
+                # lifecycle events are observed before deciding an output or time limit.
+                frames = []
+                while len(buf) >= 8:
+                    stream_type, frame_len = struct.unpack_from(">BxxxI", buf, 0)
+                    if len(buf) < 8 + frame_len:
+                        break
+                    payload = bytes(buf[8:8 + frame_len])
+                    del buf[:8 + frame_len]
+                    frames.append((stream_type, payload))
+                frames.sort(key=lambda item: item[0] != 2)
+                for stream_type, payload in frames:
+                    if stream_type == 1:
+                        output.extend(payload)
+                    elif stream_type == 2:
+                        if measured:
+                            control.extend(payload)
                             while b"\n" in control:
                                 line, _, control = control.partition(b"\n")
                                 timing.event(line)
                             if len(control) > 64:
                                 raise RunnerFailure("Invalid launcher event")
                         else:
-                            stderr_bytes += len(chunk)
+                            stderr_bytes += len(payload)
+
+            with selectors.DefaultSelector() as ready:
+                ready.register(sock, selectors.EVENT_READ)
+                while True:
+                    if buf:
+                        drain_frames()
                     if timing.timed_out(time.monotonic_ns()):
                         return b"", timing, "TIMEOUT"
                     if len(output) > limit or stderr_bytes > OUTPUT_LIMIT or timing.output_limited:
@@ -293,17 +423,34 @@ class DockerRunner:
                             raise RunnerFailure()
                         timing.observe_finish()
                         return b"", timing, "OUTPUT_LIMIT"
-                if timing.started is None or control:
+                    if eof:
+                        break
+                    now = time.monotonic_ns()
+                    if now >= round(overall * 1e9):
+                        raise ExecutionDeadline()
+                    deadline = timing.deadline()
+                    until = overall if deadline is None else min(overall, deadline / 1e9)
+                    events = ready.select(max(0, until - now / 1e9))
+                    if events:
+                        try:
+                            chunk = sock.recv(16384)
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            eof = True
+                        else:
+                            buf.extend(chunk)
+                if timing.started is None or control or buf:
                     raise RunnerFailure("Missing trusted process start")
                 timing.observe_finish()
-                proc.wait(timeout=remaining(overall, 1))
                 return bytes(output), timing, None
-        except subprocess.TimeoutExpired as error:
+        except OSError as error:
             raise RunnerFailure() from error
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=2)
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 class Timing:
@@ -426,16 +573,32 @@ class SandboxHandler(BaseHTTPRequestHandler):
             return self.respond(503, "Service Unavailable")
         if not self.server.slots.acquire(blocking=False):
             return self.respond(429, "Too Many Requests", {"reasonCode": "SANDBOX_CAPACITY"})
+        stream_progress = self.headers.get("X-OJ-Sandbox-Progress") == "1"
         try:
-            result = self.server.runner.execute(payload)
-        except ExecutionDeadline:
-            result = {"outcome": "EXECUTION_FAILED", "reason": "EXECUTION_DEADLINE"}
-        except (RunnerFailure, MeterError, OSError, ValueError):
-            result = {"outcome": "EXECUTION_FAILED", "reason": "RUNNER_FAILURE"}
+            if stream_progress:
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-OJ-Sandbox-Status", "SANDBOX_ACCEPTED")
+                    self.end_headers()
+                    self.wfile.flush()
+                except OSError:
+                    return
+            try:
+                result = self.server.runner.execute(payload)
+            except ExecutionDeadline:
+                result = {"outcome": "EXECUTION_FAILED", "reason": "EXECUTION_DEADLINE"}
+            except (RunnerFailure, MeterError, OSError, ValueError):
+                result = {"outcome": "EXECUTION_FAILED", "reason": "RUNNER_FAILURE"}
         finally:
             self.server.slots.release()
         result.update(submitId=payload["submitId"], generation=payload["generation"])
-        return self.respond(200, "ok", result)
+        if stream_progress:
+            self.wfile.write(json.dumps({"code": 0, "message": "ok", "data": result},
+                                       ensure_ascii=False).encode("utf-8"))
+        else:
+            self.respond(200, "ok", result)
 
     def respond(self, status, message, data=None):
         body = json.dumps({"code": 0 if status == 200 else status * 100, "message": message,
@@ -476,7 +639,14 @@ def main():
         raise ValueError("Sandbox work directory must be owned by the service and private")
     with (work / "worker.lock").open("a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        runner = DockerRunner(images, os.environ.get("OJ_DOCKER_SOCKET", "/var/run/docker.sock"), worker, work, launcher)
+        backend = os.environ.get("OJ_SANDBOX_BACKEND", "docker")
+        if backend == "isolate":
+            from isolate_runner import IsolateRunner
+            runner = IsolateRunner(images, worker, work, slots=slots,
+                                   binary=os.environ.get("OJ_ISOLATE_BIN", "/usr/local/bin/isolate"))
+        else:
+            runner = DockerRunner(images, os.environ.get("OJ_DOCKER_SOCKET", "/var/run/docker.sock"),
+                                  worker, work, launcher)
         runner.sweep()
         runner.verify_measurement()
         with ThreadingHTTPServer((host, int(os.environ.get("OJ_SANDBOX_PORT", "8190"))), SandboxHandler) as server:

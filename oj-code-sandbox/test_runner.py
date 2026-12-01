@@ -1,13 +1,18 @@
 """Verify request and artifact handling without a Docker daemon."""
+import http.client
 import io
+import json
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from runner import DockerRunner, ExecutionDeadline, RunnerFailure, extract_artifacts, image_registry, validate
+from runner import DockerRunner, ExecutionDeadline, RunnerFailure, SandboxHandler, extract_artifacts, image_registry, validate
 
 
 class SandboxBoundaryTest(unittest.TestCase):
@@ -28,6 +33,36 @@ class SandboxBoundaryTest(unittest.TestCase):
                       {"language": "python"}, {"language": []}, {"expectedOutputs": ["secret"]}, {"submitId": "9223372036854775808"}):
             with self.subTest(delta=list(delta)), self.assertRaises(ValueError):
                 validate(self.valid | delta, self.images)
+
+    def test_acceptance_header_precedes_execution_result(self):
+        release = threading.Event()
+
+        def execute(_):
+            if not release.wait(5):
+                raise AssertionError("Execution must wait until the client receives the header")
+            return {"outcome": "COMPILE_REJECTED", "reason": "SOURCE_ERROR"}
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), SandboxHandler) as server:
+            server.runner = SimpleNamespace(images=self.images, cleanup_failed=threading.Event(), execute=execute)
+            server.slots = threading.BoundedSemaphore(1)
+            server.token = b"test-token"
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=4)
+            try:
+                headers = {"Content-Type": "application/json", "X-Internal-Token": "test-token",
+                           "X-OJ-Sandbox-Progress": "1"}
+                connection.request("POST", "/inner/sandbox/execute", json.dumps(self.valid), headers)
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("X-OJ-Sandbox-Status"), "SANDBOX_ACCEPTED")
+                release.set()
+                self.assertEqual(json.load(response)["data"]["submitId"], self.valid["submitId"])
+            finally:
+                release.set()
+                connection.close()
+                server.shutdown()
+                thread.join()
 
     def test_compiled_archive_is_limited_to_regular_class_files(self):
         with tempfile.TemporaryDirectory() as work:
@@ -51,7 +86,7 @@ class SandboxBoundaryTest(unittest.TestCase):
         directory = Path("/unused")
         runner = DockerRunner({}, "/unused/docker.sock", "fixture", directory, directory / "launcher")
         with (patch("runner.MemoryMeter") as meter,
-              patch.object(runner, "docker"),
+              patch.object(runner, "create_container"),
               patch.object(runner, "capture", side_effect=ExecutionDeadline),
               patch.object(runner, "remove", side_effect=RunnerFailure)):
             with self.assertRaises(RunnerFailure):

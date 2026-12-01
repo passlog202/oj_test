@@ -439,6 +439,13 @@ paths:
       servers:
         - url: "https://sandbox.internal"
           description: "私网沙箱示例地址。按部署替换，通过 TLS 验证调用方使用的服务端身份。"
+      parameters:
+        - name: X-OJ-Sandbox-Progress
+          in: header
+          description: "值为 1 时，在预留执行槽位后且执行前发送受理响应头，响应体在执行结束后发送。"
+          schema:
+            type: string
+            const: "1"
       requestBody:
         required: true
         content:
@@ -448,6 +455,12 @@ paths:
       responses:
         "200":
           description: "编译拒绝、完整执行结果或本次执行故障"
+          headers:
+            X-OJ-Sandbox-Status:
+              description: "请求开启进度通知时，在沙箱取得执行槽位后立即返回此状态码。"
+              schema:
+                type: string
+                const: SANDBOX_ACCEPTED
           content:
             "application/json":
               schema:

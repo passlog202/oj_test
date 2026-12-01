@@ -70,7 +70,6 @@ const question: Core['schemas']['QuestionDetail'] = {
   timeLimitMs: 1000,
   memoryLimitKiB: 65536,
 }
-const pending: Core['schemas']['Status'] = { submitId, status: 'PENDING', judgeInfo: null }
 const accepted: Core['schemas']['Status'] = {
   submitId,
   status: 'ACCEPTED',
@@ -106,8 +105,8 @@ test('loads the administrator submission list with deep-linked filters and opens
   await page.route(`**/api/judge/detail/${submitId}`, (route) =>
     route.fulfill({ json: success({ ...metadata, ...accepted }) }),
   )
-  await page.route(`**/api/judge/status/${submitId}`, (route) =>
-    route.fulfill({ json: success(accepted) }),
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) =>
+    route.fulfill({ json: success({ submitId, progressCode: 'RESULT_READY' }) }),
   )
 
   await page.goto(`/admin/submissions?current=2&questionId=${questionId}&status=ACCEPTED`)
@@ -166,12 +165,14 @@ test('searches with a string ID and reuses the submission key before showing the
   await page.route(`**/api/judge/detail/${submitId}`, (route) => {
     reads.push('detail')
     return route.fulfill({
-      json: success<Core['schemas']['SubmissionDetail']>({ ...metadata, ...pending }),
+      json: success<Core['schemas']['SubmissionDetail']>({ ...metadata, ...accepted }),
     })
   })
-  await page.route(`**/api/judge/status/${submitId}`, (route) => {
-    reads.push('status')
-    return route.fulfill({ json: success(accepted) })
+  let progressReads = 0
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) => {
+    reads.push('progress')
+    const progressCode = ++progressReads === 1 ? 'SANDBOX_ACCEPTED' : 'RESULT_READY'
+    return route.fulfill({ json: success({ submitId, progressCode }) })
   })
   await page.route('**/api/judge/list?*', (route) =>
     route.fulfill({
@@ -266,7 +267,7 @@ test('searches with a string ID and reuses the submission key before showing the
   await expect(page.getByText('最慢用例耗时 2 ms')).toBeVisible()
   await expect(page.getByText('峰值内存 65536 KiB')).toBeVisible()
   await expect(page.getByText('上海时间', { exact: false })).toBeVisible()
-  expect(reads).toEqual(['status', 'detail'])
+  expect(reads).toEqual(['progress', 'progress', 'detail'])
   await expect(page.getByRole('button', { name: '刷新结果' })).toBeDisabled()
 
   await page.getByRole('link', { name: '我的提交' }).click()
@@ -328,8 +329,8 @@ test('keeps the draft when the catalog fails or the selected language is disable
   await page.route(`**/api/judge/detail/${submitId}`, (route) =>
     route.fulfill({ json: success({ ...metadata, ...accepted, language: 'python' }) }),
   )
-  await page.route(`**/api/judge/status/${submitId}`, (route) =>
-    route.fulfill({ json: success(accepted) }),
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) =>
+    route.fulfill({ json: success({ submitId, progressCode: 'RESULT_READY' }) }),
   )
 
   await page.goto(`/questions/${questionId}`)
@@ -360,11 +361,16 @@ test('preserves the submission return path when a polling request gets 401', asy
   await mockLogin(page, 'user')
   const path = `/submissions/${submitId}`
   let reads = 0
-  await page.route(`**/api/judge/detail/${submitId}`, (route) => {
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) => {
     reads++
-    return route.fulfill({ json: success({ ...metadata, ...(reads === 1 ? pending : accepted) }) })
+    if (reads === 2) return route.fulfill({ status: 401 })
+    return route.fulfill({
+      json: success({ submitId, progressCode: reads === 1 ? 'QUEUED' : 'RESULT_READY' }),
+    })
   })
-  await page.route(`**/api/judge/status/${submitId}`, (route) => route.fulfill({ status: 401 }))
+  await page.route(`**/api/judge/detail/${submitId}`, (route) =>
+    route.fulfill({ json: success({ ...metadata, ...accepted }) }),
+  )
 
   await page.goto(path)
   await fillLogin(page)
@@ -413,6 +419,12 @@ test('renders wrong answer and compile error from deep links and handles unavail
     },
   }
   await mockLogin(page, 'user')
+  await page.route('**/api/judge/progress/*?*', async (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? ''
+    if (fixtures[id])
+      await route.fulfill({ json: success({ submitId: id, progressCode: 'RESULT_READY' }) })
+    else await route.fulfill({ status: 404 })
+  })
   await page.route('**/api/judge/detail/*', async (route) => {
     const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? ''
     const fixture = fixtures[id]
@@ -444,7 +456,7 @@ test('renders wrong answer and compile error from deep links and handles unavail
   }
 })
 
-test('only loads Monaco on the problem route and follows the system theme', async ({ page }) => {
+test('loads Monaco on demand, preserves source, and follows the system theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await mockLogin(page, 'user')
   await mockQuestions(page)
@@ -457,17 +469,75 @@ test('only loads Monaco on the problem route and follows the system theme', asyn
   const link = page.getByRole('link', { name: question.title })
   await expect(link).toBeVisible()
   expect(editorRequests).toEqual([])
-  const worker = page.waitForEvent('worker', (entry) => entry.url().includes('editor.worker-'))
   await link.click()
+  const plainEditor = page.getByRole('textbox', { name: 'Java 源码' })
+  await plainEditor.fill('class Example')
+  expect(editorRequests).toEqual([])
+  const worker = page.waitForEvent('worker', (entry) => entry.url().includes('editor.worker-'))
+  await page.getByRole('button', { name: '启用增强编辑器' }).click()
   const editor = page.locator('.monaco-editor')
   await expect(editor).toBeVisible()
   await expect(editor).toHaveClass(/\bvs-dark\b/)
   expect(editorRequests).toHaveLength(1)
   await editor.locator('.view-lines').click()
-  await page.keyboard.insertText('class Example')
+  await expect(editor.locator('.view-lines')).toContainText(/class\s+Example/)
   await page.keyboard.press('Control+Space')
   expect(new URL((await worker).url()).origin).toBe(new URL(page.url()).origin)
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(editor).toHaveClass(/\bvs\b/)
   await expect(editor).not.toHaveClass(/\bvs-dark\b/)
+})
+
+test('loads KaTeX only for formulas and shows the statement while the chunk loads', async ({
+  page,
+}) => {
+  await mockLogin(page, 'user')
+  await mockQuestions(page)
+  const plain = [
+    '先显示这段题面。',
+    '',
+    '行内代码：`$literal$`',
+    '',
+    '```text',
+    '$fence$',
+    '```',
+    '',
+    '## 样例输入',
+    '',
+    '```',
+    '$sample$',
+    '```',
+  ].join('\n')
+  let content = plain
+  await page.route(`**/api/question/${questionId}`, (route) =>
+    route.fulfill({ json: success({ ...question, content }) }),
+  )
+  let mathRequests = 0
+  let allowMath!: () => void
+  const releaseMath = new Promise<void>((resolve) => {
+    allowMath = resolve
+  })
+  await page.route('**/assets/questionKatex-*.js', async (route) => {
+    mathRequests += 1
+    await releaseMath
+    await route.continue()
+  })
+  try {
+    await page.goto(`/questions/${questionId}`)
+    await fillLogin(page)
+    const statement = page.locator('.question-content')
+    await expect(statement).toContainText('$sample$')
+    await expect(statement.locator('math')).toHaveCount(0)
+    expect(mathRequests).toBe(0)
+
+    content = String.raw`先显示这段题面。公式 \(x^2\)。`
+    await page.reload()
+    await expect(statement).toContainText('先显示这段题面。')
+    await expect(statement).toContainText(String.raw`\(x^2\)`)
+    await expect.poll(() => mathRequests).toBe(1)
+    allowMath()
+    await expect(statement.locator('math msup')).toHaveText('x2')
+  } finally {
+    allowMath()
+  }
 })

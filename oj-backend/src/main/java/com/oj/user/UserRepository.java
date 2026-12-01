@@ -1,7 +1,9 @@
 package com.oj.user;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.oj.common.Db;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -15,7 +17,10 @@ public class UserRepository {
             SELECT id, user_account, user_name, user_avatar, user_profile, user_role
             FROM user WHERE is_delete = 0
             """;
+    private static final long USER_CACHE_TTL_NANOS = 5_000_000_000L;
+    private static final int MAX_USER_CACHE = 4096;
     private final Db db;
+    private final Map<Long, CachedUser> userCache = new ConcurrentHashMap<>();
 
     public UserRepository(@Qualifier("userDb") Db db) {
         this.db = db;
@@ -43,7 +48,21 @@ public class UserRepository {
     }
 
     Optional<User> find(long id) {
-        return db.sql().sql(PROFILE + " AND id = :id").param("id", id).query(User.class).optional();
+        long now = System.nanoTime();
+        CachedUser cached = userCache.get(id);
+        if (cached != null && now < cached.expiresAtNanos()) {
+            return Optional.of(cached.user());
+        }
+        Optional<User> loaded = db.sql().sql(PROFILE + " AND id = :id").param("id", id).query(User.class).optional();
+        if (loaded.isPresent()) {
+            if (userCache.size() >= MAX_USER_CACHE) {
+                userCache.clear();
+            }
+            userCache.put(id, new CachedUser(loaded.get(), System.nanoTime() + USER_CACHE_TTL_NANOS));
+        } else {
+            userCache.remove(id);
+        }
+        return loaded;
     }
 
     List<User> list(int limit, long offset) {
@@ -60,6 +79,10 @@ public class UserRepository {
                 UPDATE user SET user_name = :name, user_avatar = :avatar, user_profile = :profile
                 WHERE id = :id AND is_delete = 0
                 """).param("id", id).param("name", name).param("avatar", avatar).param("profile", profile).update();
+        userCache.remove(id);
+    }
+
+    private record CachedUser(User user, long expiresAtNanos) {
     }
 
     record Credentials(User user, String hash) {

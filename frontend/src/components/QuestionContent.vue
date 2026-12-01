@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
-import { katex } from '@mdit/plugin-katex'
+import { tex } from '@mdit/plugin-tex'
 import { useMessage } from 'naive-ui'
 import { stripImportedStatementMeta } from '../utils/questionMeta'
 import { isSampleHeading, visitQuestionSamples } from '../utils/questionSamples'
@@ -32,60 +32,101 @@ const props = withDefaults(
   },
 )
 
-const mathOptions = {
-  delimiters: 'all' as const,
-  output: 'mathml' as const,
-  throwOnError: false,
-  trust: false,
-  maxSize: 20,
-  maxExpand: 200,
-}
-const markdown = new MarkdownIt({ html: false, linkify: true }).use(katex, mathOptions)
-const formatMarkdown = new MarkdownIt('zero').use(katex, mathOptions)
-const formatHeading =
-  /^(?:输入(?:数据)?(?:格式|说明)?|输出(?:数据)?(?:格式|说明)?|(?:input|output)(?: (?:format|specification))?|入力(?:形式)?|出力(?:形式)?)[:：]?$/i
+type MathInstaller = typeof import('../utils/questionKatex').installQuestionMath
 
-// Imported statements use preformatted blocks for I/O notation as well as literal samples.
-markdown.core.ruler.after('inline', 'statement_format', ({ tokens }) => {
-  visitQuestionSamples(tokens, (_number, _kind, token) => {
-    token.type = 'statement_sample'
-  })
-  let inFormatSection = false
-  for (const [index, token] of tokens.entries()) {
-    if (token.level !== 0) continue
-    if (token.type === 'heading_open' || token.type === 'paragraph_open') {
-      const label = (tokens[index + 1]?.content ?? '')
-        .trim()
-        .replace(/^(?:\*\*|__)(.+)(?:\*\*|__)$/, '$1')
-      if (formatHeading.test(label)) inFormatSection = true
-      else if (token.type === 'heading_open' || isSampleHeading(label)) inFormatSection = false
+function createMarkdown(installMath?: MathInstaller) {
+  const markdown = new MarkdownIt({ html: false, linkify: true })
+  const formatMarkdown = new MarkdownIt('zero')
+  for (const parser of [markdown, formatMarkdown]) {
+    if (installMath) {
+      installMath(parser)
+    } else {
+      parser.use(tex, { delimiters: 'all', render: () => '' })
+      // Keep the original delimiters visible until the formula renderer is ready.
+      for (const type of ['math_inline', 'math_block']) {
+        parser.renderer.rules[type] = (tokens, index, _options, env) => {
+          const token = tokens[index]
+          if (!token) return ''
+          if (env) env.hasMath = true
+          const closing = token.markup.replace('(', ')').replace('[', ']')
+          const literal = parser.utils.escapeHtml(token.markup + token.content + closing)
+          return type === 'math_block' ? `<pre>${literal}</pre>\n` : literal
+        }
+      }
     }
-    if (!inFormatSection) continue
-    const plainFence =
-      token.type === 'fence' && /^(?:text|txt|plain|plaintext)?$/i.test(token.info.trim())
-    if (plainFence || token.type === 'code_block') token.type = 'statement_format'
   }
-})
-markdown.renderer.rules.statement_format = (tokens, index, _options, env) => {
-  const token = tokens[index]
-  if (!token) return ''
-  const lines = token.content.split('\n')
-  const html = lines.map((line) => formatMarkdown.renderInline(line, env)).join('\n')
-  return `<pre class="statement-format">${html}</pre>\n`
-}
-markdown.renderer.rules.statement_sample = (tokens, index) => {
-  const source = markdown.utils.escapeHtml(tokens[index]?.content ?? '')
-  return `<div class="statement-sample"><button class="sample-copy" type="button">复制</button><pre tabindex="0"><code>${source}</code></pre></div>\n`
+
+  const formatHeading =
+    /^(?:输入(?:数据)?(?:格式|说明)?|输出(?:数据)?(?:格式|说明)?|(?:input|output)(?: (?:format|specification))?|入力(?:形式)?|出力(?:形式)?)[:：]?$/i
+
+  // Imported statements use preformatted blocks for I/O notation as well as literal samples.
+  markdown.core.ruler.after('inline', 'statement_format', ({ tokens }) => {
+    visitQuestionSamples(tokens, (_number, _kind, token) => {
+      token.type = 'statement_sample'
+    })
+    let inFormatSection = false
+    for (const [index, token] of tokens.entries()) {
+      if (token.level !== 0) continue
+      if (token.type === 'heading_open' || token.type === 'paragraph_open') {
+        const label = (tokens[index + 1]?.content ?? '')
+          .trim()
+          .replace(/^(?:\*\*|__)(.+)(?:\*\*|__)$/, '$1')
+        if (formatHeading.test(label)) inFormatSection = true
+        else if (token.type === 'heading_open' || isSampleHeading(label)) inFormatSection = false
+      }
+      if (!inFormatSection) continue
+      const plainFence =
+        token.type === 'fence' && /^(?:text|txt|plain|plaintext)?$/i.test(token.info.trim())
+      if (plainFence || token.type === 'code_block') token.type = 'statement_format'
+    }
+  })
+  markdown.renderer.rules.statement_format = (tokens, index, _options, env) => {
+    const token = tokens[index]
+    if (!token) return ''
+    const lines = token.content.split('\n')
+    const html = lines.map((line) => formatMarkdown.renderInline(line, env)).join('\n')
+    return `<pre class="statement-format">${html}</pre>\n`
+  }
+  markdown.renderer.rules.statement_sample = (tokens, index) => {
+    const source = markdown.utils.escapeHtml(tokens[index]?.content ?? '')
+    return `<div class="statement-sample"><button class="sample-copy" type="button">复制</button><pre tabindex="0"><code>${source}</code></pre></div>\n`
+  }
+  return markdown
 }
 
+const basicMarkdown = createMarkdown()
+const mathMarkdown = shallowRef<ReturnType<typeof createMarkdown>>()
 const normalizedSource = computed(() =>
   props.stripMeta
     ? stripImportedStatementMeta(props.source, { stripSourceLink: true })
     : stripImportedStatementMeta(props.source, { stripSourceLink: false }),
 )
 
+const rendered = computed(() => {
+  const env = { hasMath: false }
+  const parser = mathMarkdown.value ?? basicMarkdown
+  return {
+    html: parser.render(normalizedSource.value, env),
+    needsMath: !mathMarkdown.value && env.hasMath,
+  }
+})
+
+watch(
+  () => rendered.value.needsMath,
+  async (needed) => {
+    if (!needed) return
+    try {
+      const { installQuestionMath } = await import('../utils/questionKatex')
+      mathMarkdown.value = createMarkdown(installQuestionMath)
+    } catch {
+      // The already-rendered statement still exposes the original formula text.
+    }
+  },
+  { immediate: true, flush: 'post' },
+)
+
 const content = computed(() =>
-  DOMPurify.sanitize(markdown.render(normalizedSource.value), {
+  DOMPurify.sanitize(rendered.value.html, {
     ALLOWED_TAGS: [
       'p',
       'div',

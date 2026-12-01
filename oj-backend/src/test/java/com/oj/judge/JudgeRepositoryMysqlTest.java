@@ -53,8 +53,13 @@ class JudgeRepositoryMysqlTest {
     void capacityReschedulesSameEventAndRejectsPreviousLeaseOwner() {
         inDatabase((db, judge, contests) -> {
             long id = submit(judge, null);
+            assertEquals(JudgeRepository.ProgressCode.QUEUED, judge.progress(List.of(id)).getFirst().code());
             var first = claim(judge, id);
+            assertEquals(JudgeRepository.ProgressCode.DISPATCHING, judge.progress(List.of(id)).getFirst().code());
+            judge.markSandboxAccepted(first);
+            assertEquals(JudgeRepository.ProgressCode.SANDBOX_ACCEPTED, judge.progress(List.of(id)).getFirst().code());
             judge.retry(first, 5, true, false);
+            assertEquals(JudgeRepository.ProgressCode.QUEUED, judge.progress(List.of(id)).getFirst().code());
             assertState(db, id, 0, 1);
             assertTrue(isDelayed(db, id));
             assertEquals(List.of(new Event("JUDGE_SUBMIT", 1, 0)), events(db, id));
@@ -63,6 +68,10 @@ class JudgeRepositoryMysqlTest {
             makeReady(db, id);
             var second = claim(judge, id);
             assertFalse(Arrays.equals(first.leaseOwner(), second.leaseOwner()));
+            judge.markSandboxAccepted(first);
+            assertEquals(JudgeRepository.ProgressCode.DISPATCHING, judge.progress(List.of(id)).getFirst().code());
+            judge.markSandboxAccepted(second);
+            assertEquals(JudgeRepository.ProgressCode.SANDBOX_ACCEPTED, judge.progress(List.of(id)).getFirst().code());
             judge.finish(first, WRONG);
             assertState(db, id, 1, 1);
             assertEquals(List.of(new Event("JUDGE_SUBMIT", 1, 2)), events(db, id));
@@ -70,6 +79,7 @@ class JudgeRepositoryMysqlTest {
             judge.finish(first, WRONG);
             judge.finish(second, WRONG);
             assertState(db, id, 2, 1);
+            assertEquals(JudgeRepository.ProgressCode.RESULT_READY, judge.progress(List.of(id)).getFirst().code());
             assertEquals("ACCEPTED", judge.view(id).orElseThrow().judgeInfo().reasonCode());
             assertEquals(List.of(new Event("JUDGE_FINISHED", 1, 0), new Event("JUDGE_SUBMIT", 1, 2)),
                     events(db, id));

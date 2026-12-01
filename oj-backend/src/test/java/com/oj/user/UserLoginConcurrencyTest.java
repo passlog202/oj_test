@@ -49,8 +49,7 @@ class UserLoginConcurrencyTest {
                 () -> sessions.require("Bearer " + secondToken)).getStatusCode());
     }
 
-    @SuppressWarnings("unchecked")
-    private static String extractToken(com.oj.common.Api.Result<?> result) {
-        return ((java.util.Map<String, Object>) result.data()).get("token").toString();
+    private static String extractToken(com.oj.common.Api.Result<UserController.AuthSession> result) {
+        return result.data().token();
     }
 }

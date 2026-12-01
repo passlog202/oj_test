@@ -2,12 +2,15 @@ package com.oj.question;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Proxy;
 import java.lang.reflect.RecordComponent;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.util.ArrayList;
@@ -236,6 +239,25 @@ class QuestionServiceTest {
         var filteredPage1 = uncachedService.list("Q", "t", 0, 1, 1);
         assertEquals(2L, filteredPage1.total());
         assertEquals(1, filteredPage1.records().size());
+    }
+
+    @Test
+    void cachedListJsonCachesHotPageAndEvictsOnPublicationChange() {
+        long q1 = Long.parseLong(service.create(1L, new QuestionService.Fields("Cached Q", "Body", List.of("dp"), 0))
+                .questionId());
+        service.replaceCases(q1, new QuestionService.CasesRequest(1, 500, 65536,
+                List.of(new QuestionService.CaseText("1", "1"))));
+        service.publish(q1, 1L, new QuestionService.PublishRequest(2, 0L));
+
+        byte[] first = service.cachedListJson(null, null, null, 1, 20);
+        byte[] second = service.cachedListJson(null, null, null, 1, 20);
+        assertSame(first, second);
+        assertTrue(new String(first, StandardCharsets.UTF_8).contains("\"total\":1"));
+        assertNull(service.cachedListJson("Cached", null, null, 1, 20));
+
+        service.offline(q1, 1L);
+        byte[] afterOffline = service.cachedListJson(null, null, null, 1, 20);
+        assertTrue(new String(afterOffline, StandardCharsets.UTF_8).contains("\"total\":0"));
     }
 
     private static void assertBadRequest(Runnable action) {

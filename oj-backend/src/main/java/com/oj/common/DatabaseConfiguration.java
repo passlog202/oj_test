@@ -31,8 +31,9 @@ public class DatabaseConfiguration {
         String schema = "oj_" + owner;
         String variable = "OJ_" + owner.toUpperCase(Locale.ROOT) + "_APP_PASSWORD";
         int poolSize = env.getProperty("oj.database.pool-size", Integer.class, 24);
+        long connectionTimeoutMs = env.getProperty("oj.database.connection-timeout-ms", Long.class, 2000L);
         return new Db(schema, env.getRequiredProperty("oj.database.jdbc-prefix"),
                 env.getRequiredProperty("oj.database.jdbc-options"), schema + "_app",
-                env.getRequiredProperty(variable), poolSize);
+                env.getRequiredProperty(variable), poolSize, connectionTimeoutMs);
     }
 }

@@ -1,6 +1,11 @@
-﻿import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RequestError } from '../api/client'
-import { querySubmission, type JudgeStatus } from '../api/judge'
+import {
+  querySubmission,
+  querySubmissionProgress,
+  streamSubmissionProgress,
+  type JudgeStatus,
+} from '../api/judge'
 import { useSessionStore } from '../stores/session'
 
 let acceptance: { id: string; time: number } | null = null
@@ -21,13 +26,11 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
   const hidden = ref(false)
   const cooldown = ref(false)
   const stopReason = ref<'window' | 'terminal' | 'access' | 'protocol' | 'cancelled'>()
-  let next = accepted === undefined ? performance.now() : accepted + 1000
+  let next = performance.now()
   let retryUntil = 0
   let attempt = 0
-  let initialDetail = accepted === undefined
-  let metadataAttempted = false
+  let sseDisabled = typeof streamSubmissionProgress !== 'function'
   let task: { controller: AbortController; manual: boolean } | undefined
-  let metadataTask: AbortController | undefined
   let timer: ReturnType<typeof setTimeout>, limit: ReturnType<typeof setTimeout>
 
   function clearStatus() {
@@ -59,32 +62,7 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
     else if (!stopReason.value) void run(false)
   }
 
-  async function readMetadata(retry = false) {
-    if (
-      !status.value ||
-      metadata.value ||
-      metadataTask ||
-      (metadataAttempted && !retry) ||
-      hidden.value ||
-      stopReason.value === 'cancelled' ||
-      stopReason.value === 'access'
-    )
-      return
-    metadataAttempted = true
-    const controller = new AbortController()
-    metadataTask = controller
-    try {
-      const result = await query(id, true, controller.signal)
-      if (metadataTask === controller && result.status.submitId === id)
-        metadata.value = result.metadata
-    } catch {
-      // State polling remains authoritative when metadata is temporarily unavailable.
-    } finally {
-      if (metadataTask === controller) metadataTask = undefined
-    }
-  }
-
-  function backoff() {
+  function errorBackoff() {
     attempt++
     return attempt === 1 ? 2000 : attempt === 2 ? 4000 : 4000 + Math.random() * 500
   }
@@ -100,24 +78,71 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
     const current = { controller: new AbortController(), manual }
     task = current
     busy.value = true
-    const detail = initialDetail && !manual
     try {
-      const result = await query(id, detail, current.controller.signal)
-      if (task !== current) return
-      if (result.status.submitId !== id)
-        throw new RequestError('提交编号不匹配', undefined, 'protocol')
-      initialDetail = false
-      status.value = result.status
-      if (result.metadata) metadata.value = result.metadata
+      let progressReady = false
+      if (!manual && !sseDisabled) {
+        try {
+          progressReady = await streamSubmissionProgress(
+            id,
+            (event) => {
+              if (task !== current) return
+              if (event.progressCode !== 'RESULT_READY') {
+                status.value = {
+                  submitId: event.submitId,
+                  status: event.progressCode === 'QUEUED' ? 'PENDING' : 'JUDGING',
+                  judgeInfo: null,
+                }
+                attempt = 0
+                error.value = ''
+              }
+            },
+            current.controller.signal,
+          )
+        } catch (streamCause) {
+          if (task !== current) return
+          if (
+            streamCause instanceof RequestError &&
+            [401, 403, 404].includes(streamCause.status ?? 0)
+          ) {
+            throw streamCause
+          }
+          // Fall back to HTTP polling when SSE is unavailable or interrupted.
+          sseDisabled = true
+        }
+        if (task !== current) return
+      }
+      if (!progressReady) {
+        const waitMs = manual
+          ? 0
+          : Math.min(3000, Math.max(0, Math.floor(deadline - performance.now())))
+        const progress = await querySubmissionProgress(id, waitMs, current.controller.signal)
+        if (task !== current) return
+        if (progress.progressCode === 'RESULT_READY') {
+          progressReady = true
+        } else {
+          status.value = {
+            submitId: progress.submitId,
+            status: progress.progressCode === 'QUEUED' ? 'PENDING' : 'JUDGING',
+            judgeInfo: null,
+          }
+          attempt = 0
+          if (!manual) next = performance.now() + 350 + Math.random() * 150
+        }
+      }
+      if (progressReady) {
+        const result = await query(id, true, current.controller.signal)
+        if (task !== current) return
+        if (!result.metadata || !result.status.judgeInfo) {
+          throw new RequestError('判题结果尚未就绪', undefined, 'protocol')
+        }
+        status.value = result.status
+        metadata.value = result.metadata
+        finish('terminal')
+      }
       error.value = ''
       traceId.value = undefined
-      const terminal = result.status.status !== 'PENDING' && result.status.status !== 'JUDGING'
-      if (terminal) finish('terminal')
-      else if (!manual) next = performance.now() + backoff()
-      if (!detail && (!manual || terminal)) void readMetadata(manual)
     } catch (cause) {
       if (task !== current) return
-      initialDetail = false
       error.value = cause instanceof Error ? cause.message : '查询失败'
       traceId.value = cause instanceof RequestError ? cause.detail.traceId : undefined
       if (
@@ -125,15 +150,13 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
         (cause.kind === 'network' || cause.status === 429 || cause.status === 503)
       ) {
         const now = performance.now()
-        const localDelay = backoff()
+        const localDelay = errorBackoff()
         if (cause.status === 429 || cause.status === 503) {
           retryUntil = now + Math.max(localDelay, (cause.detail.retryAfterSeconds ?? 0) * 1000)
         }
         next = Math.max(now + localDelay, retryUntil)
       } else if (cause instanceof RequestError && [401, 403, 404].includes(cause.status ?? 0)) {
         finish('access')
-        metadataTask?.abort()
-        metadataTask = undefined
       } else {
         finish('protocol')
       }
@@ -146,22 +169,13 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
     }
   }
 
-  function cancelMetadata() {
-    if (!metadataTask) return
-    metadataTask.abort()
-    metadataTask = undefined
-    metadataAttempted = false
-  }
-
   function visibility() {
     hidden.value = document.hidden
     if (hidden.value) {
       clearTimeout(timer)
       clearStatus()
-      cancelMetadata()
     } else {
       schedule()
-      void readMetadata()
     }
   }
 
@@ -169,7 +183,6 @@ export function useSubmissionPolling(id: string, query = querySubmission) {
     finish('cancelled')
     clearTimeout(timer)
     clearStatus()
-    cancelMetadata()
   }
 
   watch(() => session.generation, stop, { flush: 'sync' })

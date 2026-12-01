@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.oj.common.Api;
@@ -40,12 +41,21 @@ public class QuestionService implements QuestionPort {
     private static final int MAX_DETAIL_CACHE = 256;
     private static final int MAX_SPEC_CACHE = 512;
     private static final int MAX_CACHED_CONTENT_CHARS = 32768;
+    private static final long PUBLISHED_COUNT_TTL_NANOS = 5_000_000_000L;
+    private static final long PUBLIC_PAGE_TTL_NANOS = 2_000_000_000L;
+    private static final int MAX_CACHED_PUBLIC_PAGE = 10;
+    private static final int MAX_CACHED_PUBLIC_PAGE_SIZE = 50;
+    private static final int PAGE_LOCK_STRIPES = 32;
     private final Db db;
     private final ObjectMapper json;
     private final CaseStore objects;
     private final Map<Long, RevisionSummary> summaryCache = new ConcurrentHashMap<>();
     private final Map<Long, RevisionDetail> detailCache = new ConcurrentHashMap<>();
     private final Map<RevisionKey, RevisionCases> specCache = new ConcurrentHashMap<>();
+    private final Map<PageKey, CachedPage> publicPageCache = new ConcurrentHashMap<>();
+    private final ReentrantLock[] pageLocks = initLocks(PAGE_LOCK_STRIPES);
+    private final ReentrantLock publishedCountLock = new ReentrantLock();
+    private volatile CachedCount publishedCount;
 
     public QuestionService(@Qualifier("questionDb") Db db, ObjectMapper json, CaseStore objects) {
         this.db = db;
@@ -242,7 +252,53 @@ public class QuestionService implements QuestionPort {
         return listFiltered(titleFilter, tagFilter, difficulty, current, pageSize, offset);
     }
 
+    public byte[] cachedListJson(String title, String tag, Integer difficulty, int current, int pageSize) {
+        if (current < 1 || pageSize < 1 || pageSize > 100 || (difficulty != null
+                && (difficulty < 0 || difficulty > 2))) {
+            throw Api.badRequest();
+        }
+        String titleFilter = title == null ? "" : title;
+        String tagFilter = tag == null ? "" : tag;
+        if (!titleFilter.isEmpty() || !tagFilter.isEmpty() || difficulty != null
+                || current > MAX_CACHED_PUBLIC_PAGE || pageSize > MAX_CACHED_PUBLIC_PAGE_SIZE) {
+            return null;
+        }
+        return cachedPublicPageEntry(current, pageSize, (current - 1L) * pageSize).jsonBytes();
+    }
+
     private Page listUnfiltered(int current, int pageSize, long offset) {
+        if (current <= MAX_CACHED_PUBLIC_PAGE && pageSize <= MAX_CACHED_PUBLIC_PAGE_SIZE) {
+            return cachedPublicPageEntry(current, pageSize, offset).page();
+        }
+        return queryUnfilteredPage(current, pageSize, offset);
+    }
+
+    private CachedPage cachedPublicPageEntry(int current, int pageSize, long offset) {
+        PageKey key = new PageKey(current, pageSize);
+        long now = System.nanoTime();
+        CachedPage cached = publicPageCache.get(key);
+        if (cached != null && now < cached.expiresAtNanos()) {
+            return cached;
+        }
+        ReentrantLock lock = pageLocks[Math.floorMod(key.hashCode(), pageLocks.length)];
+        lock.lock();
+        try {
+            now = System.nanoTime();
+            cached = publicPageCache.get(key);
+            if (cached != null && now < cached.expiresAtNanos()) {
+                return cached;
+            }
+            Page loaded = queryUnfilteredPage(current, pageSize, offset);
+            byte[] encoded = json.writeValueAsBytes(Api.ok(loaded));
+            CachedPage entry = new CachedPage(loaded, encoded, System.nanoTime() + PUBLIC_PAGE_TTL_NANOS);
+            publicPageCache.put(key, entry);
+            return entry;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Page queryUnfilteredPage(int current, int pageSize, long offset) {
         var pointers = db.sql().sql("""
                 SELECT id, published_revision_id, submit_num, accepted_num
                 FROM question WHERE publication_status = 1
@@ -284,10 +340,39 @@ public class QuestionService implements QuestionPort {
         } else if (offset == 0 && pointers.isEmpty()) {
             total = 0L;
         } else {
-            total = db.sql().sql("SELECT COUNT(*) FROM question WHERE publication_status = 1")
-                    .query(Long.class).single();
+            total = publishedTotal();
         }
         return new Page(records, total, current, pageSize);
+    }
+
+    private long publishedTotal() {
+        long now = System.nanoTime();
+        CachedCount current = publishedCount;
+        if (current != null && now < current.expiresAtNanos()) {
+            return current.count();
+        }
+        publishedCountLock.lock();
+        try {
+            now = System.nanoTime();
+            current = publishedCount;
+            if (current != null && now < current.expiresAtNanos()) {
+                return current.count();
+            }
+            long count = db.sql().sql("SELECT COUNT(*) FROM question WHERE publication_status = 1")
+                    .query(Long.class).single();
+            publishedCount = new CachedCount(count, System.nanoTime() + PUBLISHED_COUNT_TTL_NANOS);
+            return count;
+        } finally {
+            publishedCountLock.unlock();
+        }
+    }
+
+    private static ReentrantLock[] initLocks(int count) {
+        ReentrantLock[] locks = new ReentrantLock[count];
+        for (int index = 0; index < count; index++) {
+            locks[index] = new ReentrantLock();
+        }
+        return locks;
     }
 
     private Page listFiltered(String title, String tag, Integer difficulty, int current, int pageSize, long offset) {
@@ -448,6 +533,8 @@ public class QuestionService implements QuestionPort {
         if (updated != 1) {
             throw Api.conflict("VERSION_CONFLICT");
         }
+        publishedCount = null;
+        publicPageCache.clear();
         return new Metadata(Long.toString(current.id()), current.draftVersion(), expected + 1,
                 status == 1 ? "PUBLISHED" : "OFFLINE", Long.toString(revision));
     }
@@ -655,5 +742,14 @@ public class QuestionService implements QuestionPort {
     }
 
     public record DraftPage(List<DraftListItem> records, long total, int current, int pageSize) {
+    }
+
+    private record CachedCount(long count, long expiresAtNanos) {
+    }
+
+    private record PageKey(int current, int pageSize) {
+    }
+
+    private record CachedPage(Page page, byte[] jsonBytes, long expiresAtNanos) {
     }
 }

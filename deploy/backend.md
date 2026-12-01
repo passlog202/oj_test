@@ -57,3 +57,7 @@ Windows 可用 `python`。使用自定义 Compose 项目名或环境文件时，
 - 在执行节点验证编译、用例隔离、最低 64 MiB、限时、峰值、OOM、输出超限、断网与资源回收。网关上不应出现沙箱路由。Python 边界测试用 `python3 -m unittest discover -s oj-code-sandbox` 运行。
 
 Runner 启动前会用每个已登记镜像运行可信探针，确认 Docker 的父 cgroup 能读取实际峰值。完成的批次记录 `memory_measurement`，包含节点、语言、用例数及缺测数，可按节点和语言汇总缺测率。
+
+## 判题进度
+
+先部署 Judge V6 数据库迁移。支持进度通知的沙箱在占用槽位后发送 `SANDBOX_ACCEPTED` 响应头，Judge 用本次租约写入受理标记。待最终判定入库，`GET /api/judge/progress/{id}` 返回 `RESULT_READY`。前端收到该码后读取提交详情。带 `waitMs=3000` 的进度请求会提前返回已就绪结果，旧沙箱仍可用原响应完成判题。

@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import com.oj.common.Api;
 import com.oj.common.GatewayHeaders;
@@ -18,6 +19,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -46,6 +48,21 @@ public class GatewayController {
     @RequestMapping(path = "/api/{service}/**",
             method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT})
     ResponseEntity<byte[]> forward(HttpServletRequest incoming, @RequestBody(required = false) byte[] body) {
+        return send(upstreamRequest(incoming, body));
+    }
+
+    @GetMapping("/api/judge/progress/{id}")
+    CompletableFuture<ResponseEntity<byte[]>> forwardProgress(HttpServletRequest incoming) {
+        return client.sendAsync(upstreamRequest(incoming, null), HttpResponse.BodyHandlers.ofByteArray())
+                .handle((response, failure) -> {
+                    if (failure != null) {
+                        throw unavailable();
+                    }
+                    return relay(response);
+                });
+    }
+
+    private HttpRequest upstreamRequest(HttpServletRequest incoming, byte[] body) {
         String path = incoming.getRequestURI();
         if (!path.matches("/api/(user|question|judge|contest)(/[A-Za-z0-9_-]+)*")) {
             throw Api.notFound();
@@ -77,7 +94,7 @@ public class GatewayController {
                 request.header(HttpHeaders.AUTHORIZATION, authorization);
             }
         }
-        return send(request.build());
+        return request.build();
     }
 
     @RequestMapping("/inner/**")
@@ -87,18 +104,21 @@ public class GatewayController {
 
     private ResponseEntity<byte[]> send(HttpRequest request) {
         try {
-            var upstream = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            var response = ResponseEntity.status(upstream.statusCode());
-            for (String header : RESPONSE_HEADERS) {
-                upstream.headers().allValues(header).forEach(value -> response.header(header, value));
-            }
-            return response.body(upstream.body());
+            return relay(client.send(request, HttpResponse.BodyHandlers.ofByteArray()));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw unavailable();
         } catch (IOException exception) {
             throw unavailable();
         }
+    }
+
+    private static ResponseEntity<byte[]> relay(HttpResponse<byte[]> upstream) {
+        var response = ResponseEntity.status(upstream.statusCode());
+        for (String header : RESPONSE_HEADERS) {
+            upstream.headers().allValues(header).forEach(value -> response.header(header, value));
+        }
+        return response.body(upstream.body());
     }
 
     private static ResponseStatusException unavailable() {

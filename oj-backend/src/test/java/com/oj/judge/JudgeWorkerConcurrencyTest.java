@@ -40,7 +40,7 @@ class JudgeWorkerConcurrencyTest {
         CountDownLatch startedThree = new CountDownLatch(3);
         CountDownLatch releaseFirstWave = new CountDownLatch(1);
         CountDownLatch finishedAll = new CountDownLatch(6);
-        when(sandbox.run(any(), any())).thenAnswer(invocation -> {
+        when(sandbox.run(any(), any(), any())).thenAnswer(invocation -> {
             int running = active.incrementAndGet();
             peak.accumulateAndGet(running, Math::max);
             startedThree.countDown();

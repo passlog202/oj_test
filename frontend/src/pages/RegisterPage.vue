@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput } from 'naive-ui'
 import { CheckCircle2, Lock, Smile, User, UserPlus } from '@lucide/vue'
 import AuthLayout from '../components/AuthLayout.vue'
 import { register } from '../api/auth'
 import { RequestError } from '../api/client'
+import { useSessionStore } from '../stores/session'
 
 const route = useRoute()
+const router = useRouter()
+const session = useSessionStore()
 const account = ref('')
 const password = ref('')
 const confirmation = ref('')
@@ -51,14 +54,23 @@ async function submit() {
   busy.value = true
   try {
     const userName = name.value.trim()
-    await register({
+    const issued = await register({
       userAccount: account.value,
       userPassword: password.value,
       ...(userName ? { userName } : {}),
     })
-    done.value = true
     password.value = ''
     confirmation.value = ''
+    if (issued) {
+      session.establishSession(issued)
+      const target =
+        typeof route.query.returnTo === 'string' && route.query.returnTo.startsWith('/')
+          ? route.query.returnTo
+          : '/questions'
+      await router.replace(target)
+      return
+    }
+    done.value = true
   } catch (e) {
     error.value =
       e instanceof RequestError && e.detail.reasonCode === 'ACCOUNT_EXISTS'

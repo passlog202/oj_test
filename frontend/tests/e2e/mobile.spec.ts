@@ -79,8 +79,8 @@ test('renders mobile-first cards, workbench tabs, and bottom navigation without 
   await page.route(`**/api/judge/detail/${submitId}`, (route) =>
     route.fulfill({ json: success({ ...metadata, ...accepted }) }),
   )
-  await page.route(`**/api/judge/status/${submitId}`, (route) =>
-    route.fulfill({ json: success(accepted) }),
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) =>
+    route.fulfill({ json: success({ submitId, progressCode: 'RESULT_READY' }) }),
   )
   await page.route('**/api/judge/list?*', (route) =>
     route.fulfill({

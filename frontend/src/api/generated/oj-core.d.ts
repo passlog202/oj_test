@@ -8,6 +8,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description 注册普通用户账号并直接签发 Bearer 会话令牌与用户信息，注册完成后无需二次登录。 */
         post: operations["register"];
         delete?: never;
         options?: never;
@@ -203,6 +204,40 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSubmissionStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/judge/progress/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 仅提交者或管理员可查看。waitMs 为 0 时立即返回，否则在终态入库或等待上限到达时返回轻量进度码。RESULT_READY 时可查询提交详情。 */
+        get: operations["getSubmissionProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/judge/progress/{id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 建立 Server-Sent Events (SSE) 流，仅提交者或管理员可订阅；状态变化时实时推送 event: progress（data 为 {submitId, progressCode} JSON），到达 RESULT_READY 终态后自动关闭连接。 */
+        get: operations["streamSubmissionProgress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -891,7 +926,7 @@ export interface operations {
                         /** @constant */
                         code: 0;
                         message: string;
-                        data: null;
+                        data: components["schemas"]["Login"];
                     };
                 };
             };
@@ -1334,6 +1369,74 @@ export interface operations {
                         message: string;
                         data: components["schemas"]["Status"];
                     };
+                };
+            };
+            400: components["responses"]["Http400"];
+            401: components["responses"]["Http401"];
+            404: components["responses"]["Http404"];
+            429: components["responses"]["Http429"];
+            500: components["responses"]["Http500"];
+            503: components["responses"]["Http503"];
+        };
+    };
+    getSubmissionProgress: {
+        parameters: {
+            query?: {
+                waitMs?: number;
+            };
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: 0;
+                        message: string;
+                        data: {
+                            submitId: components["schemas"]["Id"];
+                            /** @enum {string} */
+                            progressCode: "QUEUED" | "DISPATCHING" | "SANDBOX_ACCEPTED" | "RESULT_READY";
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Http400"];
+            401: components["responses"]["Http401"];
+            404: components["responses"]["Http404"];
+            429: components["responses"]["Http429"];
+            500: components["responses"]["Http500"];
+            503: components["responses"]["Http503"];
+        };
+    };
+    streamSubmissionProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSE 实时进度事件流 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             400: components["responses"]["Http400"];

@@ -29,14 +29,16 @@ const privateProfile = publicFields
   })
   .transform(({ id, userRole, ...fields }) => ({ userId: id, role: userRole, ...fields }))
 
+const sessionPayloadSchema = z.object({ token: z.string().min(1), user: sessionUserSchema })
+
 export async function register(body: UserRegistration) {
-  unpack(
+  return unpack(
     await core.POST('/api/user/register', {
       body,
       parseAs: 'text',
       signal: AbortSignal.timeout(10000),
     }),
-    z.null(),
+    z.union([sessionPayloadSchema, z.null()]),
   )
 }
 
@@ -47,7 +49,7 @@ export async function login(credentials: Credentials) {
       parseAs: 'text',
       signal: AbortSignal.timeout(10000),
     }),
-    z.object({ token: z.string().min(1), user: sessionUserSchema }),
+    sessionPayloadSchema,
   )
 }
 

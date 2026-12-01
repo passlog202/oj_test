@@ -12,14 +12,17 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.oj.common.HttpErrors;
 import com.oj.question.QuestionPort;
@@ -60,6 +63,35 @@ class JudgeControllerAndTransportTest {
         when(sessions.require("Bearer other")).thenReturn(new RedisSessions.Identity(20L, "user"));
         when(sessions.require("Bearer admin")).thenReturn(new RedisSessions.Identity(1L, "admin"));
         when(sessions.requireAdmin("Bearer admin")).thenReturn(new RedisSessions.Identity(1L, "admin"));
+    }
+
+    @Test
+    void progressWaitsForCommittedResultAndKeepsPayloadLightweight() throws Exception {
+        var controller = new SubmissionProgressController(submissions, sessions);
+        var progressMvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new HttpErrors()).build();
+        when(submissions.progress(List.of(301L))).thenReturn(List.of(
+                new JudgeRepository.Progress(301L, 10L, JudgeRepository.ProgressCode.SANDBOX_ACCEPTED)));
+        progressMvc.perform(get("/api/judge/progress/301").header("Authorization", "Bearer other"))
+                .andExpect(status().isNotFound());
+        progressMvc.perform(get("/api/judge/progress/301").header("Authorization", "Bearer user")
+                        .param("waitMs", "3001")).andExpect(status().isBadRequest());
+
+        var immediate = progressMvc.perform(get("/api/judge/progress/301").header("Authorization", "Bearer user"))
+                .andExpect(request().asyncStarted()).andReturn();
+        progressMvc.perform(asyncDispatch(immediate)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.progressCode").value("SANDBOX_ACCEPTED"));
+
+        var waiting = progressMvc.perform(get("/api/judge/progress/301")
+                        .header("Authorization", "Bearer user").param("waitMs", "3000"))
+                .andExpect(request().asyncStarted()).andReturn();
+        controller.notifyReady();
+        when(submissions.progress(Set.of(301L))).thenReturn(List.of(
+                new JudgeRepository.Progress(301L, 10L, JudgeRepository.ProgressCode.RESULT_READY)));
+        controller.notifyReady();
+        progressMvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.submitId").value("301"))
+                .andExpect(jsonPath("$.data.progressCode").value("RESULT_READY"))
+                .andExpect(jsonPath("$.data.judgeInfo").doesNotExist());
     }
 
     @Test

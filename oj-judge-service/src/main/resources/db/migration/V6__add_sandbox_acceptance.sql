@@ -1,0 +1,3 @@
+ALTER TABLE question_submit
+    ADD COLUMN sandbox_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+    ALGORITHM=INSTANT;

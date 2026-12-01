@@ -15,8 +15,7 @@
   --oj-elevated-shadow: 0 10px 28px rgb(33 95 192 / 12%), 0 2px 8px rgb(33 95 192 / 6%);
   --oj-code-surface: rgb(236 243 253 / 88%);
   --oj-ui-font:
-    'Inter Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', system-ui,
-    sans-serif;
+    'Inter Variable', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
   --oj-code-font: 'JetBrains Mono Variable', 'Fira Code', ui-monospace, monospace;
   --oj-accent-gradient: linear-gradient(128deg, #1d5bc4, #503dc0);
   --oj-control-glow: rgb(56 103 218 / 22%);

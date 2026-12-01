@@ -34,7 +34,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "type": "null"
+                      "$ref": "#/components/schemas/Login"
                     }
                   },
                   "required": [
@@ -75,7 +75,8 @@
             }
           }
         },
-        "security": []
+        "security": [],
+        "description": "注册普通用户账号并直接签发 Bearer 会话令牌与用户信息，注册完成后无需二次登录。"
       }
     },
     "/api/user/admin/register": {
@@ -977,6 +978,151 @@
             }
           }
         ]
+      }
+    },
+    "/api/judge/progress/{id}": {
+      "get": {
+        "operationId": "getSubmissionProgress",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "const": 0
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "submitId",
+                        "progressCode"
+                      ],
+                      "properties": {
+                        "submitId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "progressCode": {
+                          "type": "string",
+                          "enum": [
+                            "QUEUED",
+                            "DISPATCHING",
+                            "SANDBOX_ACCEPTED",
+                            "RESULT_READY"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "waitMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3000,
+              "default": 0
+            }
+          }
+        ],
+        "description": "仅提交者或管理员可查看。waitMs 为 0 时立即返回，否则在终态入库或等待上限到达时返回轻量进度码。RESULT_READY 时可查询提交详情。"
+      }
+    },
+    "/api/judge/progress/{id}/stream": {
+      "get": {
+        "operationId": "streamSubmissionProgress",
+        "description": "建立 Server-Sent Events (SSE) 流，仅提交者或管理员可订阅；状态变化时实时推送 event: progress（data 为 {submitId, progressCode} JSON），到达 RESULT_READY 终态后自动关闭连接。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE 实时进度事件流",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
       }
     },
     "/api/judge/detail/{id}": {

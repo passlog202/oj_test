@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,17 +44,21 @@ public class QuestionController {
     @Operation(summary = "查询公开题库", tags = "公开题库",
             description = "仅包含已发布题目，支持标题、标签、难度筛选和分页。")
     @GetMapping("/api/question/list")
-    Api.Result<?> list(@RequestHeader(value = AUTHORIZATION, required = false) String auth,
-                       @Parameter(description = "标题关键词") @RequestParam(defaultValue = "") String title,
-                       @Parameter(description = "题目标签") @RequestParam(defaultValue = "") String tag,
-                       @Parameter(description = "难度编号，取 0、1 或 2", schema = @Schema(minimum = "0", maximum = "2"))
-                       @RequestParam(required = false) Integer difficulty,
-                       @Parameter(description = "页码，从 1 开始", schema = @Schema(minimum = "1"))
-                       @RequestParam(defaultValue = "1") int current,
-                       @Parameter(description = "每页数量，取 1–100", schema = @Schema(minimum = "1", maximum = "100"))
-                       @RequestParam(defaultValue = "20") int pageSize) {
+    ResponseEntity<?> list(@RequestHeader(value = AUTHORIZATION, required = false) String auth,
+                           @Parameter(description = "标题关键词") @RequestParam(defaultValue = "") String title,
+                           @Parameter(description = "题目标签") @RequestParam(defaultValue = "") String tag,
+                           @Parameter(description = "难度编号，取 0、1 或 2", schema = @Schema(minimum = "0", maximum = "2"))
+                           @RequestParam(required = false) Integer difficulty,
+                           @Parameter(description = "页码，从 1 开始", schema = @Schema(minimum = "1"))
+                           @RequestParam(defaultValue = "1") int current,
+                           @Parameter(description = "每页数量，取 1–100", schema = @Schema(minimum = "1", maximum = "100"))
+                           @RequestParam(defaultValue = "20") int pageSize) {
         sessions.require(auth);
-        return Api.ok(questions.list(title, tag, difficulty, current, pageSize));
+        byte[] cachedJson = questions.cachedListJson(title, tag, difficulty, current, pageSize);
+        if (cachedJson != null) {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(cachedJson);
+        }
+        return ResponseEntity.ok(Api.ok(questions.list(title, tag, difficulty, current, pageSize)));
     }
 
     @Operation(summary = "查看已发布题目", tags = "公开题库",

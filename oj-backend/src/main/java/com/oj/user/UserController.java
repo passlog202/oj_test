@@ -73,14 +73,17 @@ public class UserController {
         maxQueuedLogins = permits * 16;
     }
 
-    @Operation(summary = "注册账号",
-            description = "无需登录。JSON 必填 userAccount 和 userPassword。省略 userName 时使用账号名。")
+    @Operation(summary = "注册账号并签发会话令牌",
+            description = "无需登录。JSON 必填 userAccount 和 userPassword。省略 userName 时使用账号名。注册成功后直接返回 data.token 与用户信息。")
+    @ApiResponse(responseCode = "200", description = "注册成功并签发会话令牌", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "400", description = "JSON、账号、密码或昵称不符合请求约束")
     @ApiResponse(responseCode = "409", description = "账号已存在，原因码 ACCOUNT_EXISTS")
     @PostMapping("/register")
-    Api.Result<?> register(@RequestBody RegisterRequest request) {
-        register(request, UserRegistrationService.Role.USER);
-        return Api.ok(null);
+    Api.Result<AuthSession> register(@RequestBody RegisterRequest request) {
+        var created = register(request, UserRegistrationService.Role.USER);
+        var user = new UserRepository.User(Long.parseLong(created.id()), created.userAccount(),
+                created.userName(), null, null, created.userRole());
+        return Api.ok(new AuthSession(sessions.issue(user), privateProfile(user)));
     }
 
     @Operation(summary = "创建管理员账号",
@@ -110,10 +113,11 @@ public class UserController {
 
     @Operation(summary = "登录并获取会话令牌",
             description = "先注册或使用已有账号。JSON 必填 userAccount 和 userPassword。登录成功后复制 data.token 到授权弹窗。")
+    @ApiResponse(responseCode = "200", description = "登录成功并签发会话令牌", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "400", description = "JSON、账号或密码格式不符合请求约束")
     @ApiResponse(responseCode = "401", description = "账号或密码不正确")
     @PostMapping("/login")
-    Api.Result<?> login(@RequestBody LoginRequest request) {
+    Api.Result<AuthSession> login(@RequestBody LoginRequest request) {
         String account = account(request.userAccount());
         checkPassword(request.userPassword());
         sessions.checkLogin(account);
@@ -125,7 +129,7 @@ public class UserController {
         }
         var user = credentials.orElseThrow().user();
         sessions.resetLoginFailures(account);
-        return Api.ok(Map.of("token", sessions.issue(user), "user", privateProfile(user)));
+        return Api.ok(new AuthSession(sessions.issue(user), privateProfile(user)));
     }
 
     private boolean verifyPassword(String rawPassword, String encodedPassword) {
@@ -255,6 +259,11 @@ public class UserController {
 
     private static ResponseStatusException invalidCredentials() {
         return new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+    }
+
+    record AuthSession(
+            @Schema(description = "Bearer 会话令牌") String token,
+            @Schema(description = "当前登录用户资料") Map<String, Object> user) {
     }
 
     record RegisterRequest(

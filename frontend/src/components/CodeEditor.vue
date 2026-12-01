@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
+import '@fontsource-variable/jetbrains-mono'
 import { useThemeMode } from '../composables/useThemeMode'
 import { languages, type LanguageCode } from '../utils/languages'
 
@@ -18,6 +19,7 @@ const props = withDefaults(
     questionId: string
     language: LanguageCode
     fontSize?: number
+    initialSelection?: { start: number; end: number; focus: boolean }
   }>(),
   {
     fontSize: 14,
@@ -98,6 +100,12 @@ onMounted(async () => {
     ariaLabel: `${label} 源码`,
     theme: isDark.value ? 'vs-dark' : 'vs',
   })
+  if (props.initialSelection) {
+    const start = source.getPositionAt(props.initialSelection.start)
+    const end = source.getPositionAt(props.initialSelection.end)
+    editor.setSelection(monaco.Range.fromPositions(start, end))
+    if (props.initialSelection.focus && document.activeElement === document.body) editor.focus()
+  }
   // Apply editor layout outside ResizeObserver delivery to avoid resizing the observed box in place.
   resizeObserver = new ResizeObserver(() => {
     if (layoutFrame !== undefined) return

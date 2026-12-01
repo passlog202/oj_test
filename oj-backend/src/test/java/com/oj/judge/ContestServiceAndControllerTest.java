@@ -2,11 +2,13 @@ package com.oj.judge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -263,6 +265,34 @@ class ContestServiceAndControllerTest {
         when(repo.unfreeze(50L)).thenReturn(contest);
         mvc.perform(post("/api/contest/50/unfreeze").header("Authorization", "Bearer admin"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void leaderboardJsonCachesSnapshotAndEvictsOnJoinAndUnfreeze() {
+        Instant start = BASE.plusSeconds(60);
+        Instant freeze = BASE.plusSeconds(120);
+        Instant end = BASE.plusSeconds(300);
+        var contest = new ContestRepository.Contest(88L, "Cache Cup", "Desc", start, freeze, end,
+                end.plusSeconds(60), true, false, 1);
+        when(repo.get(88L)).thenReturn(contest);
+        when(repo.now()).thenReturn(start.plusSeconds(10));
+        when(repo.problems(88L)).thenReturn(List.of(new Problem("101", 0, "A")));
+        when(repo.participants(88L)).thenReturn(List.of(10L));
+        when(repo.attempts(eq(contest), any())).thenReturn(List.of());
+        when(repo.unfreeze(88L)).thenReturn(contest);
+
+        byte[] first = service.leaderboardJson(88L, false, 1, 20);
+        byte[] second = service.leaderboardJson(88L, false, 1, 20);
+        assertSame(first, second);
+        verify(repo, times(1)).participants(88L);
+
+        service.join(88L, 10L);
+        service.leaderboardJson(88L, false, 1, 20);
+        verify(repo, times(2)).participants(88L);
+
+        service.unfreeze(88L);
+        service.leaderboardJson(88L, false, 1, 20);
+        verify(repo, times(3)).participants(88L);
     }
 
     private static void assertBadRequest(Runnable action) {

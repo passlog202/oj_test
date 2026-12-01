@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,6 +30,7 @@ public class JudgeWorker implements AutoCloseable {
     private final boolean databaseMode;
     private final Semaphore permits;
     private final ExecutorService executor;
+    private volatile SubmissionProgressHub progressHub;
     private volatile boolean closing;
 
     public JudgeWorker(JudgeRepository submissions, QuestionPort questions, SandboxClient sandbox,
@@ -106,25 +108,47 @@ public class JudgeWorker implements AutoCloseable {
         }
     }
 
+    @Autowired(required = false)
+    void setProgressHub(SubmissionProgressHub progressHub) {
+        this.progressHub = progressHub;
+    }
+
+    private void publishProgress(long submitId, JudgeRepository.ProgressCode code) {
+        SubmissionProgressHub hub = progressHub;
+        if (hub != null) {
+            hub.publish(submitId, code);
+        }
+    }
+
     void execute(JudgeRepository.Job job) {
         runJob(job);
     }
 
     private boolean runJob(JudgeRepository.Job job) {
+        long started = System.nanoTime();
         QuestionService.ExecutionSpec cases;
         try {
             cases = questions.executionSpec(job.questionId(), job.questionRevisionId());
         } catch (ResponseStatusException exception) {
             if (exception.getStatusCode().value() == 404) {
                 submissions.finish(job, Judgement.system("REVISION_UNAVAILABLE"));
+                publishProgress(job.id(), JudgeRepository.ProgressCode.RESULT_READY);
             } else {
                 retryFailure(job, false);
             }
             return true;
         }
-        return switch (sandbox.run(job, cases)) {
+        long loaded = System.nanoTime();
+        var outcome = sandbox.run(job, cases, () -> markSandboxAccepted(job));
+        long returned = System.nanoTime();
+        return switch (outcome) {
             case SandboxClient.Result result -> {
                 submissions.finish(job, result.judgement());
+                publishProgress(job.id(), JudgeRepository.ProgressCode.RESULT_READY);
+                LOG.info("judge_timing submitId={} generation={} loadCasesMs={} sandboxMs={} finishMs={}",
+                        job.id(), job.generation(), TimeUnit.NANOSECONDS.toMillis(loaded - started),
+                        TimeUnit.NANOSECONDS.toMillis(returned - loaded),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - returned));
                 yield true;
             }
             case SandboxClient.Capacity capacity -> {
@@ -136,6 +160,16 @@ public class JudgeWorker implements AutoCloseable {
                 yield true;
             }
         };
+    }
+
+    private void markSandboxAccepted(JudgeRepository.Job job) {
+        try {
+            submissions.markSandboxAccepted(job);
+            publishProgress(job.id(), JudgeRepository.ProgressCode.SANDBOX_ACCEPTED);
+        } catch (DataAccessException exception) {
+            LOG.warn("sandbox_acceptance_write_failed submitId={} generation={} type={}", job.id(), job.generation(),
+                    exception.getClass().getSimpleName());
+        }
     }
 
     @Scheduled(fixedDelay = 5000)

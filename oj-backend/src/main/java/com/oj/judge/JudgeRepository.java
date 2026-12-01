@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -102,6 +103,29 @@ public class JudgeRepository {
         return db.sql().sql(VIEW_COLUMNS + " WHERE id = :id").param("id", id).query(this::mapView).optional();
     }
 
+    List<Progress> progress(Collection<Long> ids) {
+        return db.sql().sql("""
+                SELECT id, user_id, status, sandbox_accepted FROM question_submit WHERE id IN (:ids)
+                """).param("ids", ids).query((row, index) -> {
+                    var code = switch (row.getInt("status")) {
+                        case 0 -> ProgressCode.QUEUED;
+                        case 1 -> row.getBoolean("sandbox_accepted")
+                                ? ProgressCode.SANDBOX_ACCEPTED : ProgressCode.DISPATCHING;
+                        default -> ProgressCode.RESULT_READY;
+                    };
+                    return new Progress(row.getLong("id"), row.getLong("user_id"), code);
+                }).list();
+    }
+
+    void markSandboxAccepted(Job job) {
+        db.sql().sql("""
+                UPDATE question_submit SET sandbox_accepted = TRUE, update_time = update_time
+                WHERE id = :id AND status = 1 AND generation = :generation AND lease_owner = :owner
+                    AND lease_until > UTC_TIMESTAMP(3) AND sandbox_accepted = FALSE
+                """).param("id", job.id()).param("generation", job.generation()).param("owner", job.leaseOwner())
+                .update();
+    }
+
     List<SubmissionView> list(Long user, Long question, Integer status, int limit, long offset) {
         Map<String, Object> params = new LinkedHashMap<>();
         String where = buildFilter(user, question, status, params);
@@ -158,7 +182,7 @@ public class JudgeRepository {
         byte[] owner = uuidBytes(UUID.randomUUID());
         return db.transactions().execute(transaction -> {
             int changed = db.sql().sql("""
-                    UPDATE question_submit SET status = 1, lease_owner = :owner,
+                    UPDATE question_submit SET status = 1, lease_owner = :owner, sandbox_accepted = FALSE,
                         lease_until = TIMESTAMPADD(SECOND, 90, UTC_TIMESTAMP(3))
                     WHERE id = :id AND generation = :generation AND status = 0
                         AND available_at <= UTC_TIMESTAMP(3) AND queue_deadline_at > UTC_TIMESTAMP(3)
@@ -225,7 +249,7 @@ public class JudgeRepository {
             int next = capacity ? job.generation() : job.generation() + 1;
             db.sql().sql("""
                     UPDATE question_submit SET status = 0, generation = :generation, available_at = :ready,
-                        lease_owner = NULL, lease_until = NULL WHERE id = :id
+                        lease_owner = NULL, lease_until = NULL, sandbox_accepted = FALSE WHERE id = :id
                     """).param("generation", next).param("ready", ready).param("id", job.id()).update();
             if (capacity) {
                 int marked = db.sql().sql("""
@@ -483,6 +507,13 @@ public class JudgeRepository {
     }
 
     record Idempotent(long id, byte[] requestHash) {
+    }
+
+    enum ProgressCode {
+        QUEUED, DISPATCHING, SANDBOX_ACCEPTED, RESULT_READY
+    }
+
+    record Progress(long id, long userId, ProgressCode code) {
     }
 
     public record SubmissionView(String submitId, long userId, String questionId, Verdict status, String language,

@@ -6,7 +6,6 @@ import java.util.Map;
 import com.oj.common.Api;
 import com.oj.judge.ContestModels.CreateRequest;
 import com.oj.judge.ContestModels.Detail;
-import com.oj.judge.ContestModels.Leaderboard;
 import com.oj.judge.ContestModels.Page;
 import com.oj.judge.ContestModels.PublishRequest;
 import com.oj.judge.ContestModels.Summary;
@@ -17,6 +16,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -112,21 +112,25 @@ class ContestController {
     }
 
     @GetMapping("/{id}/leaderboard")
-    ResponseEntity<Api.Result<Leaderboard>> leaderboard(
+    ResponseEntity<byte[]> leaderboard(
             @RequestHeader(value = AUTHORIZATION, required = false) String auth,
             @PathVariable String id,
             @RequestParam(defaultValue = "1") int current, @RequestParam(defaultValue = "20") int pageSize) {
         sessions.require(auth);
-        return uncached(contests.leaderboard(Api.id(id), false, current, pageSize));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(contests.leaderboardJson(Api.id(id), false, current, pageSize));
     }
 
     @GetMapping("/{id}/leaderboard/admin")
-    ResponseEntity<Api.Result<Leaderboard>> adminLeaderboard(
+    ResponseEntity<byte[]> adminLeaderboard(
             @RequestHeader(value = AUTHORIZATION, required = false) String auth,
             @PathVariable String id,
             @RequestParam(defaultValue = "1") int current, @RequestParam(defaultValue = "20") int pageSize) {
         sessions.requireAdmin(auth);
-        return uncached(contests.leaderboard(Api.id(id), true, current, pageSize));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(contests.leaderboardJson(Api.id(id), true, current, pageSize));
     }
 
     private static <T> ResponseEntity<Api.Result<T>> uncached(T data) {

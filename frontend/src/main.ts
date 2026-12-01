@@ -4,8 +4,6 @@ import App from './App.vue'
 import { RouteResourceError, router } from './router'
 import { reportError } from './utils/diagnostics'
 import '@fontsource-variable/inter'
-import '@fontsource-variable/noto-sans-sc'
-import '@fontsource-variable/jetbrains-mono'
 import './style.css'
 
 const recovery = document.getElementById('startup-recovery')

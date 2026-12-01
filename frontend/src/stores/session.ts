@@ -97,12 +97,16 @@ export const useSessionStore = defineStore('session', () => {
     if (user.value?.userId === id) persistProfile({ ...user.value, userName })
   }
 
+  function establishSession(data: { token: string; user: SessionUser }) {
+    replaceSession(data)
+    writeStoredSession(data.token, data.user)
+  }
+
   async function login(body: Credentials) {
     const started = generation.value
     const data = await requestLogin(body)
     if (started !== generation.value) throw new RequestError('会话已变更')
-    replaceSession(data)
-    writeStoredSession(data.token, data.user)
+    establishSession(data)
   }
 
   async function read<T>(
@@ -195,6 +199,7 @@ export const useSessionStore = defineStore('session', () => {
     generation,
     isAdmin: computed(() => user.value?.role === 'admin'),
     login,
+    establishSession,
     logout,
     restore,
     updateUserName,

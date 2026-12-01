@@ -21,11 +21,9 @@ class ObservedRunner(DockerRunner):
         super().__init__(*args)
         self.containers = []
 
-    def docker(self, *args, **kwargs):
-        result = super().docker(*args, **kwargs)
-        if args[0] == "create":
-            name = args[args.index("--name") + 1]
-            self.containers.append(json.loads(super().docker("inspect", name).stdout)[0])
+    def create_container(self, name, *args, **kwargs):
+        result = super().create_container(name, *args, **kwargs)
+        self.containers.append(json.loads(super().docker("inspect", name).stdout)[0])
         return result
 
 

@@ -248,8 +248,8 @@ test('contestant joins running contest and submits problem solution', async ({ p
       memory: 16384,
     },
   }
-  await page.route(`**/api/judge/status/${submitId}`, (route) =>
-    route.fulfill({ json: success(accepted) }),
+  await page.route(`**/api/judge/progress/${submitId}?*`, (route) =>
+    route.fulfill({ json: success({ submitId, progressCode: 'RESULT_READY' }) }),
   )
   await page.route(`**/api/judge/detail/${submitId}`, (route) =>
     route.fulfill({
@@ -273,6 +273,7 @@ test('contestant joins running contest and submits problem solution', async ({ p
   await expect(page.getByText('时间限制 2 s')).toBeVisible()
   await expect(page.getByText('内存限制 128 MiB')).toBeVisible()
 
+  await page.getByRole('button', { name: '启用增强编辑器' }).click()
   const editor = page.locator('.monaco-editor')
   await expect(editor).toBeVisible()
   await editor.locator('.view-lines').click()
